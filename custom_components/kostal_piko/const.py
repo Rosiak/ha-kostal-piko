@@ -1,0 +1,68 @@
+"""Constants for the Kostal PIKO integration."""
+
+from __future__ import annotations
+
+DOMAIN = "kostal_piko"
+
+DEFAULT_NAME = "Kostal PIKO"
+DEFAULT_USERNAME = "pvserver"
+DEFAULT_PASSWORD = "pvwr"
+
+CONF_SCAN_INTERVAL = "scan_interval"
+DEFAULT_SCAN_INTERVAL = 30
+MIN_SCAN_INTERVAL = 10
+MAX_SCAN_INTERVAL = 300
+
+CONF_NIGHT_SCAN_INTERVAL = "night_scan_interval"
+DEFAULT_NIGHT_SCAN_INTERVAL = 300
+MIN_NIGHT_SCAN_INTERVAL = 60
+MAX_NIGHT_SCAN_INTERVAL = 1800
+
+CONF_ADAPTIVE_NIGHT_POLLING = "adaptive_night_polling"
+DEFAULT_ADAPTIVE_NIGHT_POLLING = True
+
+CONF_TIMEOUT = "timeout"
+DEFAULT_TIMEOUT = 10
+MIN_TIMEOUT = 5
+MAX_TIMEOUT = 30
+
+DEFAULT_FAILURE_TOLERANCE = 2
+
+MIN_DC_POWER_FOR_EFFICIENCY = 100.0
+MAX_VALID_EFFICIENCY = 105.0
+
+STATUS_OFF = "off"
+STATUS_IDLE = "idle"
+STATUS_STARTING = "starting"
+STATUS_FEED_IN = "feed_in"
+STATUS_FEED_IN_MPP = "feed_in_mpp"
+STATUS_FEED_IN_REGULATED = "feed_in_regulated"
+STATUS_ERROR = "error"
+STATUS_UNKNOWN = "unknown"
+
+STATUS_OPTIONS: list[str] = [
+    STATUS_OFF,
+    STATUS_IDLE,
+    STATUS_STARTING,
+    STATUS_FEED_IN,
+    STATUS_FEED_IN_MPP,
+    STATUS_FEED_IN_REGULATED,
+    STATUS_ERROR,
+    STATUS_UNKNOWN,
+]
+
+PRODUCING_STATUSES: frozenset[str] = frozenset(
+    {
+        STATUS_FEED_IN,
+        STATUS_FEED_IN_MPP,
+        STATUS_FEED_IN_REGULATED,
+    }
+)
+
+STANDBY_STATUSES: frozenset[str] = frozenset(
+    {
+        STATUS_OFF,
+        STATUS_IDLE,
+        STATUS_STARTING,
+    }
+)

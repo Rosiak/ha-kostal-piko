@@ -1,0 +1,124 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Forbind til Kostal PIKO",
+        "description": "Indtast lokal adresse og loginoplysninger til webgrænsefladen på din klassiske Kostal PIKO-inverter.",
+        "data": {
+          "host": "Adresse eller URL",
+          "username": "Brugernavn",
+          "password": "Adgangskode",
+          "name": "Enhedsnavn (valgfrit)"
+        },
+        "data_description": {
+          "host": "Inverterens IP-adresse eller URL (fx 192.168.1.50 eller http://192.168.1.50)",
+          "username": "Standard er normalt pvserver",
+          "password": "Standard er normalt pvwr",
+          "name": "Lad feltet stå tomt for at bruge den registrerede invertermodel"
+        }
+      },
+      "reconfigure": {
+        "title": "Genkonfigurer Kostal PIKO",
+        "description": "Opdater adresse eller loginoplysninger for din Kostal PIKO-inverter.",
+        "data": {
+          "host": "Adresse eller URL",
+          "username": "Brugernavn",
+          "password": "Adgangskode"
+        },
+        "data_description": {
+          "host": "Inverterens IP-adresse eller URL (fx 192.168.1.50 eller http://192.168.1.50)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Godkend Kostal PIKO igen",
+        "description": "Godkendelse mislykkedes for {host}. Indtast opdaterede loginoplysninger.",
+        "data": {
+          "username": "Brugernavn",
+          "password": "Adgangskode"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Kunne ikke oprette forbindelse til inverteren.",
+      "invalid_auth": "Ugyldigt brugernavn eller adgangskode.",
+      "parse_error": "Forbindelse oprettet, men inverterens websideformat blev ikke genkendt.",
+      "unknown": "Der opstod en uventet fejl."
+    },
+    "abort": {
+      "already_configured": "Denne Kostal PIKO-inverter er allerede konfigureret.",
+      "reauth_successful": "Ny godkendelse lykkedes.",
+      "reconfigure_successful": "Genkonfiguration lykkedes.",
+      "wrong_device": "Adressen tilhører en anden Kostal PIKO-inverter."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opdateringsindstillinger for Kostal PIKO",
+        "description": "Juster opdateringsintervaller og timeout for at sikre friske data uden at overbelaste inverterens webserver.",
+        "data": {
+          "scan_interval": "Opdateringsinterval om dagen",
+          "adaptive_night_polling": "Brug langsommere opdatering, når inverteren er slukket (nat)",
+          "night_scan_interval": "Opdateringsinterval om natten",
+          "timeout": "HTTP-timeout"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "current_power": { "name": "AC-effekt" },
+      "dc_power": { "name": "DC-effekt" },
+      "daily_energy": { "name": "Dagsproduktion" },
+      "total_energy": { "name": "Totalproduktion" },
+      "efficiency": { "name": "Invertervirkningsgrad" },
+      "status": {
+        "name": "Status",
+        "state": {
+          "off": "Slukket",
+          "idle": "Standby",
+          "starting": "Opstart",
+          "feed_in": "Produktion",
+          "feed_in_mpp": "Produktion (MPP)",
+          "feed_in_regulated": "Produktion (begrænset)",
+          "error": "Fejl",
+          "unknown": "Ukendt"
+        }
+      },
+      "string1_power": { "name": "Streng 1 effekt" },
+      "string1_voltage": { "name": "Streng 1 spænding" },
+      "string1_current": { "name": "Streng 1 strøm" },
+      "string2_power": { "name": "Streng 2 effekt" },
+      "string2_voltage": { "name": "Streng 2 spænding" },
+      "string2_current": { "name": "Streng 2 strøm" },
+      "string3_power": { "name": "Streng 3 effekt" },
+      "string3_voltage": { "name": "Streng 3 spænding" },
+      "string3_current": { "name": "Streng 3 strøm" },
+      "l1_voltage": { "name": "L1 spænding" },
+      "l1_power": { "name": "L1 effekt" },
+      "l1_current": { "name": "L1 strøm" },
+      "l2_voltage": { "name": "L2 spænding" },
+      "l2_power": { "name": "L2 effekt" },
+      "l2_current": { "name": "L2 strøm" },
+      "l3_voltage": { "name": "L3 spænding" },
+      "l3_power": { "name": "L3 effekt" },
+      "l3_current": { "name": "L3 strøm" },
+      "solar_generator_power": { "name": "Solgeneratoreffekt" },
+      "grid_power": { "name": "Neteffekt" },
+      "consumption_total": { "name": "Husstandsforbrug" },
+      "consumption_phase_1": { "name": "Forbrug L1" },
+      "consumption_phase_2": { "name": "Forbrug L2" },
+      "consumption_phase_3": { "name": "Forbrug L3" },
+      "battery_soc": { "name": "Batteriniveau" },
+      "battery_power": { "name": "Batterieffekt" },
+      "battery_voltage": { "name": "Batterispænding" },
+      "battery_current": { "name": "Batteristrøm" },
+      "battery_temperature": { "name": "Batteritemperatur" },
+      "battery_cycles": { "name": "Battericyklusser" }
+    },
+    "binary_sensor": {
+      "producing": { "name": "Producerer" },
+      "problem": { "name": "Fejl" }
+    }
+  }
+}

@@ -1,0 +1,124 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Kostal PIKO",
+        "description": "Enter the local address and web interface credentials for your classic Kostal PIKO inverter.",
+        "data": {
+          "host": "Host or URL",
+          "username": "Username",
+          "password": "Password",
+          "name": "Device name (optional)"
+        },
+        "data_description": {
+          "host": "IP address or URL of the inverter (e.g. 192.168.1.50 or http://192.168.1.50)",
+          "username": "Default is usually pvserver",
+          "password": "Default is usually pvwr",
+          "name": "Leave empty to use the detected inverter model"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Kostal PIKO",
+        "description": "Update the connection address or credentials for your Kostal PIKO inverter.",
+        "data": {
+          "host": "Host or URL",
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "host": "IP address or URL of the inverter (e.g. 192.168.1.50 or http://192.168.1.50)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate Kostal PIKO",
+        "description": "Authentication failed for {host}. Enter updated credentials.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the inverter.",
+      "invalid_auth": "Invalid username or password.",
+      "parse_error": "Connected, but the inverter web page format was not recognized.",
+      "unknown": "Unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This Kostal PIKO inverter is already configured.",
+      "reauth_successful": "Reauthentication was successful.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "wrong_device": "The address belongs to a different Kostal PIKO inverter."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Kostal PIKO polling options",
+        "description": "Adjust polling intervals and timeout to keep data fresh while protecting the inverter web server.",
+        "data": {
+          "scan_interval": "Daytime polling interval",
+          "adaptive_night_polling": "Use slower polling when inverter is off (night)",
+          "night_scan_interval": "Night polling interval",
+          "timeout": "HTTP request timeout"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "current_power": { "name": "AC power" },
+      "dc_power": { "name": "DC power" },
+      "daily_energy": { "name": "Daily energy" },
+      "total_energy": { "name": "Total energy" },
+      "efficiency": { "name": "Inverter efficiency" },
+      "status": {
+        "name": "Status",
+        "state": {
+          "off": "Off",
+          "idle": "Idle",
+          "starting": "Starting",
+          "feed_in": "Feed in",
+          "feed_in_mpp": "Feed in (MPP)",
+          "feed_in_regulated": "Feed in (regulated)",
+          "error": "Error",
+          "unknown": "Unknown"
+        }
+      },
+      "string1_power": { "name": "String 1 power" },
+      "string1_voltage": { "name": "String 1 voltage" },
+      "string1_current": { "name": "String 1 current" },
+      "string2_power": { "name": "String 2 power" },
+      "string2_voltage": { "name": "String 2 voltage" },
+      "string2_current": { "name": "String 2 current" },
+      "string3_power": { "name": "String 3 power" },
+      "string3_voltage": { "name": "String 3 voltage" },
+      "string3_current": { "name": "String 3 current" },
+      "l1_voltage": { "name": "L1 voltage" },
+      "l1_power": { "name": "L1 power" },
+      "l1_current": { "name": "L1 current" },
+      "l2_voltage": { "name": "L2 voltage" },
+      "l2_power": { "name": "L2 power" },
+      "l2_current": { "name": "L2 current" },
+      "l3_voltage": { "name": "L3 voltage" },
+      "l3_power": { "name": "L3 power" },
+      "l3_current": { "name": "L3 current" },
+      "solar_generator_power": { "name": "Solar generator power" },
+      "grid_power": { "name": "Grid power" },
+      "consumption_total": { "name": "Home consumption" },
+      "consumption_phase_1": { "name": "Consumption L1" },
+      "consumption_phase_2": { "name": "Consumption L2" },
+      "consumption_phase_3": { "name": "Consumption L3" },
+      "battery_soc": { "name": "Battery state of charge" },
+      "battery_power": { "name": "Battery power" },
+      "battery_voltage": { "name": "Battery voltage" },
+      "battery_current": { "name": "Battery current" },
+      "battery_temperature": { "name": "Battery temperature" },
+      "battery_cycles": { "name": "Battery cycles" }
+    },
+    "binary_sensor": {
+      "producing": { "name": "Producing" },
+      "problem": { "name": "Problem" }
+    }
+  }
+}

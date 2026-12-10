@@ -1,0 +1,298 @@
+<!DOCtype HTML PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN">
+<html>
+<head>
+<meta HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=ISO-8859-1">
+<meta name="Generator" CONTENT="ChrisB">
+<title>PV Webserver</title>
+</head>
+<body nof="(MB=(DefaultMasterborder, 65, 60, 150, 10), L=(HomeLayout, 700, 600))" bgcolor="#EAF7F7" text="#000000" link="#0033CC" vlink="#990099" alink="#FF0000" topmargin=0 leftmargin=0 marginwidth=0 marginheight=0>
+<form method="post" action="">
+<table cellspacing="0" cellpadding="0" width="800" nof="ly">
+<tr><td width="190" height="5"></td>
+<td></td></tr>
+<tr valign="top" align="left">
+<td height="55"></td> 
+<td colspan="2" width="600">
+<font face="Arial,Helvetica,Geneva,Sans-serif,sans-serif" size="+3">
+PIKO 5.5
+<br><font size="+1">                 
+Namenlos (255)
+</font>
+</font>
+<td colspan="1" width="50"><img alt="Logo" height="42" width="130" src="KSE.gif"></td>
+</tr>
+</table>
+
+<table Border="0" width="100%"><tr>
+<td width="150"></td>
+<td> <hr> </td>
+</tr></table>
+<font face="Arial,Helvetica,Geneva,Sans-serif,sans-serif">
+<table Border="0" width="100%">
+<tr>
+<td width="150" height="55"></td>
+<td>
+<font size="+2"><U>settings
+</U></font></td><td> &nbsp &nbsp &nbsp &nbsp
+ver 5.44
+</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="35" align="right">S no.:</td>
+<td>
+90000XX000000</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="35" align="right">item number:</td>
+<td>
+10107003</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">language:</td>
+<td><select name="opWebSprache" size="1">
+<option value="0"  >Deutsch</option>
+<option Value="1" selected>English</option>
+<option Value="2"  >Español</option>
+<option value="3"  >Italiano</option>
+<option value="4"  >Français</option>
+<option value="5"  >Greek</option>
+<option value="6"  >Portugûes</option>
+<option value="7"  >Nederlands</option>
+<option value="8"  >Ceština</option>
+<option value="9"  >Magyar</option>
+<option value="10"  >&#20013;&#25991;</option>
+</select></td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">name:</td>
+<td><!--input type="edit" name="edWrName" size="16" maxlength="15"-->
+<INPUT TYPE="Text" NAME="edWrName" VALUE="Namenlos" SIZE="16" MAXLENGTH="15">&nbsp<font color="FF0000"><b> 
+</b></font></td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">RS485 inverter address:</td>
+<td><!--input type="edit" name="edWrAdr" size="3" maxlength="3"-->
+<INPUT TYPE="Text" NAME="edWrAdr" VALUE="255" SIZE="3" MAXLENGTH="3"> (1..220)</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">data acquisition all</td>
+<td><select name="opLogIntervall" size="1">
+<!--option>15 Minuten</option-->
+ 
+<option selected>15 </option>
+<option>60 </option>
+ 
+</select> minutes</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">switched output function:</td>
+<td><select name="opSchaltOut" size="1">
+<option value="S0" selected>S0 pulse</option>
+<option value="Al">alarm output</option>
+<option value="EV">self-consumption control</option>
+ 
+</select> (S0/AL-Out)</td>
+
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">self-consumption control:</td>
+<td nowrap>
+<INPUT TYPE="Radio" NAME="rbEVFunk" VALUE="EVF1" CHECKED> function 1
+</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200"></td>
+<td>
+<table><tbody><tr>
+<td width="23"> </td>
+<td width="400">
+power limit
+ <INPUT TYPE="Text" NAME="edEV_Leistung" VALUE="1100" SIZE="6" MAXLENGTH="6"> W
+</td>
+</tr><tr>
+<td width="23"> </td>
+<td width="400" height="30">
+stable positive deviation from the limit 
+ <INPUT TYPE="Text" NAME="edEV_Grenze" VALUE="45" SIZE="3" MAXLENGTH="3"> 
+
+ minutes
+</td>
+</tr><tr>
+<td width="23"> </td>
+<td width="400" height="30">
+run time 
+ <INPUT TYPE="Text" NAME="edEV_Laufzeit" VALUE="60" SIZE="3" MAXLENGTH="3"> 
+ minutes
+</td>
+</tr><tr>
+<td width="23"> </td>
+<td width="400" height="30">
+activation 
+ <INPUT TYPE="Text" NAME="edEV_AktiAnz" VALUE="99" SIZE="3" MAXLENGTH="3"> 
+ number / day
+</td>
+</tr><tr>
+<td height="35" colspan="3" valign="bottom">
+<INPUT TYPE="Radio" NAME="rbEVFunk" VALUE="EVF2"> function 2
+</td>
+</tr><tr>
+
+<td width="23"></td>
+<td>
+
+<table>
+<tr><td>
+activation limit 
+</td><td>
+ <INPUT TYPE="Text" NAME="edEV_LeistungE" VALUE="200" SIZE="6" MAXLENGTH="6"> W
+</td>
+</tr><tr>
+<td>
+deactivation limit 
+</td><td>
+ <INPUT TYPE="Text" NAME="edEV_LeistungA" VALUE="100" SIZE="6" MAXLENGTH="6"> W
+</td>
+</tr>
+</table>
+</td>
+</tr><tr>
+<td colspan="3" height="35">
+<INPUT TYPE="Checkbox" NAME="cbEVVerz" VALUE="EVVerz" CHECKED>delay in drop in output / fault
+</td>
+</tr><tr>
+<td width="23"></td>
+<td>
+<INPUT TYPE="Text" NAME="edEV_VerzZ" VALUE="5" SIZE="3" MAXLENGTH="3"> 
+ minutes
+</td></tr>
+</tbody></table>
+</td>
+</tr><tr>
+
+<td width="150"></td>
+<td width="200" height="40" align="right">function of analogue inputs:</td>
+<td><select name="opFunkAI" size="1">
+<option value="Se" selected>sensors</option>
+<option value="PR">effective power control 
+
+    
+</select></td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">network: </td>
+<td>
+<INPUT TYPE="Radio" NAME="rbManNetz" VALUE="AIP" CHECKED>Auto IP / DHCP
+</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="30"></td>
+<td>
+<INPUT TYPE="Radio" NAME="rbManNetz" VALUE="MIP"> manual network configuration:
+</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="30"></td>
+<td><table><tr>
+<td width="23"> </td>
+<td width="130">inverter IP address:</td>
+<td nowrap>
+<!--input type="text" name="edWrIp1" size="3" maxlength=3-->
+<INPUT TYPE="Text" NAME="edWrIp1" VALUE="192" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edWrIp2" VALUE="168" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edWrIp3" VALUE="1" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edWrIp4" VALUE="1" SIZE="3" MAXLENGTH="3">
+</td>
+</tr><tr>
+<td width="23"> </td>
+<td width="130">subnet mask:</td>
+<td nowrap>          
+<!--input type="text" name="edWrIp1" size="3" maxlength=3-->
+<INPUT TYPE="Text" NAME="edSubNetM1" VALUE="255" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edSubNetM2" VALUE="255" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edSubNetM3" VALUE="255" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edSubNetM4" VALUE="0" SIZE="3" MAXLENGTH="3">
+</td></tr>
+</table><table><tr>
+<td width="460" height="35" valign="bottom" nowrap>
+<INPUT TYPE="Checkbox" NAME="cbExtRouter" VALUE="ExtRouter">external router (must be placed in same subnet)
+</td></tr>
+</table><table><tr>
+<td width="23"> </td>
+<td width="160" nowrap>router address:</td>
+<td nowrap>          
+<!--input type="text" name="edRouterIp1" size="3" maxlength="3"-->
+<INPUT TYPE="Text" NAME="edRouter1" VALUE="192" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edRouter2" VALUE="168" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edRouter3" VALUE="1" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edRouter4" VALUE="254" SIZE="3" MAXLENGTH="3">
+</td>
+</tr><tr>
+<td width="23"> </td>
+<td width="160" nowrap>DNS address:</td>
+<td nowrap>           
+<!--input type="text" name="edDNSIp1" size="3" maxlength="3"-->
+<INPUT TYPE="Text" NAME="edDNSserv1" VALUE="192" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edDNSserv2" VALUE="168" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edDNSserv3" VALUE="1" SIZE="3" MAXLENGTH="3">. 
+<INPUT TYPE="Text" NAME="edDNSserv4" VALUE="1" SIZE="3" MAXLENGTH="3">
+</td>
+</tr></table></td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">public line:</td>
+<td>
+<INPUT TYPE="Text" NAME="edAmtswahl" VALUE="0" SIZE="5" MAXLENGTH="5">&nbsp(only for analog modem and PBX)
+</td>
+<td>&nbsp</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">GSM PIN:</td>
+<td>
+<INPUT TYPE="Text" NAME="edGSM_Pin" VALUE="****" SIZE="5" MAXLENGTH="4">
+</td>
+<td>&nbsp</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">new login password: </td>
+<td>
+<input type="password" name="edLogin1" size="16" maxlength="15">
+&nbsp repeat:
+<input type="password" name="edLogin2" size="16" maxlength="15">
+</td>
+</tr><tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">Portalcode: </td>
+<td>
+<input type="text" name="edDI" size="16" maxlength="30">
+ 
+</td>
+</tr>
+
+
+<tr>
+<td width="150"></td>
+<td width="200" height="40" align="right">data export: </td>
+<td>
+<INPUT TYPE="Checkbox" NAME="cbPortal" VALUE="cbPortal" CHECKED>Portal: PIKO-Portal
+</td>
+</tr>
+
+<tr><td>
+<input type="hidden" name="edPortal" value="43" size="3" maxlength="3">
+</td></tr>
+</table>
+</font>
+<table Border="0" width="100%">
+<tr>
+<td width="310" height="60"></td>
+<td><input type="submit" Value="accept"></td>       
+</tr></table>
+</form>
+<hr><br>
+<table align="left"><tr><td  width="160">&nbsp</td><td>
+<font face="Arial,Helvetica,Geneva,Sans-serif">&nbsp&nbsp
+&nbsp<a href="index.fhtml"> back to home page </a>
+&nbsp
+</font></td></tr></table>
+</body>
+</html>

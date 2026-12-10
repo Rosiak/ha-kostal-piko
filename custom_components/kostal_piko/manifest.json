@@ -1,0 +1,13 @@
+{
+  "domain": "kostal_piko",
+  "name": "Kostal PIKO",
+  "codeowners": ["@Rosiak"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/Rosiak/ha-kostal-piko",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Rosiak/ha-kostal-piko/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}
