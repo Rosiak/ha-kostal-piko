@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 import math
 from operator import attrgetter
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -29,11 +29,15 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
 from . import KostalPikoConfigEntry
 from .const import STATUS_OPTIONS
 from .entity import KostalPikoEntity
 from .parser import PikoData
+
+if TYPE_CHECKING:
+    from .coordinator import KostalPikoCoordinator
 
 PARALLEL_UPDATES = 0
 
@@ -42,11 +46,15 @@ PARALLEL_UPDATES = 0
 class KostalPikoSensorEntityDescription(SensorEntityDescription):
     """Describe a Kostal PIKO sensor entity."""
 
-    value_fn: Callable[[PikoData], StateType]
+    value_fn: Callable[[PikoData], StateType] | None = None
+    coord_value_fn: Callable[[KostalPikoCoordinator], StateType | datetime] | None = (
+        None
+    )
     required_strings: int = 0
     required_phases: int = 0
     requires_ba: bool = False
     restore_state: bool = False
+    restore_daily_peak: bool = False
     extra_attrs_fn: Callable[[PikoData], dict[str, Any]] | None = None
 
 
@@ -74,7 +82,6 @@ def _build_string_descriptions(
             state_class=SensorStateClass.MEASUREMENT,
             suggested_display_precision=0,
             entity_category=EntityCategory.DIAGNOSTIC,
-            icon="mdi:current-dc",
             required_strings=index,
             value_fn=attrgetter(f"{prefix}_voltage"),
         ),
@@ -161,8 +168,24 @@ SENSOR_DESCRIPTIONS: tuple[KostalPikoSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
-        icon="mdi:solar-power",
         value_fn=lambda data: data.dc_power,
+    ),
+    KostalPikoSensorEntityDescription(
+        key="daily_peak_power",
+        translation_key="daily_peak_power",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        restore_daily_peak=True,
+        coord_value_fn=lambda coord: coord.daily_peak_power,
+    ),
+    KostalPikoSensorEntityDescription(
+        key="daily_peak_time",
+        translation_key="daily_peak_time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        restore_daily_peak=True,
+        coord_value_fn=lambda coord: coord.daily_peak_time,
     ),
     KostalPikoSensorEntityDescription(
         key="daily_energy",
@@ -189,7 +212,6 @@ SENSOR_DESCRIPTIONS: tuple[KostalPikoSensorEntityDescription, ...] = (
         translation_key="status",
         device_class=SensorDeviceClass.ENUM,
         options=STATUS_OPTIONS,
-        icon="mdi:solar-power",
         value_fn=lambda data: data.status,
         extra_attrs_fn=lambda data: {"raw_status": data.raw_status},
     ),
@@ -200,7 +222,6 @@ SENSOR_DESCRIPTIONS: tuple[KostalPikoSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
-        icon="mdi:gauge",
         value_fn=lambda data: data.efficiency,
     ),
     # DC Strings 1..3 and AC Phases L1..3
@@ -328,7 +349,6 @@ SENSOR_DESCRIPTIONS: tuple[KostalPikoSensorEntityDescription, ...] = (
         translation_key="battery_cycles",
         state_class=SensorStateClass.TOTAL_INCREASING,
         entity_category=EntityCategory.DIAGNOSTIC,
-        icon="mdi:battery-sync",
         requires_ba=True,
         value_fn=_ba_attr("battery_cycles"),
     ),
@@ -353,7 +373,9 @@ async def async_setup_entry(
         if description.requires_ba and not coordinator.poll_ba:
             continue
 
-        if description.restore_state:
+        if description.restore_daily_peak:
+            entities.append(KostalPikoDailyPeakSensor(coordinator, description))
+        elif description.restore_state:
             entities.append(KostalPikoRestoreSensor(coordinator, description))
         else:
             entities.append(KostalPikoSensor(coordinator, description))
@@ -367,9 +389,11 @@ class KostalPikoSensor(KostalPikoEntity, SensorEntity):
     entity_description: KostalPikoSensorEntityDescription
 
     @property
-    def native_value(self) -> StateType:
+    def native_value(self) -> StateType | datetime:
         """Return the current sensor value."""
-        if self.coordinator.data is None:
+        if self.entity_description.coord_value_fn is not None:
+            return self.entity_description.coord_value_fn(self.coordinator)
+        if self.coordinator.data is None or self.entity_description.value_fn is None:
             return None
         return self.entity_description.value_fn(self.coordinator.data)
 
@@ -445,7 +469,6 @@ class KostalPikoRestoreSensor(KostalPikoSensor, RestoreSensor):
 
     async def async_added_to_hass(self) -> None:
         """Restore previous state and seed energy spike guard."""
-        await super().async_added_to_hass()
         last_data = await self.async_get_last_sensor_data()
         if last_data is not None and last_data.native_value is not None:
             try:
@@ -476,17 +499,19 @@ class KostalPikoRestoreSensor(KostalPikoSensor, RestoreSensor):
                         self._restored_value = restored
 
         live_value = super().native_value
-        if live_value is not None:
+        if live_value is not None and not isinstance(live_value, datetime):
             try:
                 self._restored_value = float(live_value)
             except (TypeError, ValueError):
                 pass
 
+        await super().async_added_to_hass()
+
     @callback
     def _handle_coordinator_update(self) -> None:
         """Update cached restored value when live coordinator data is available."""
         live_value = super().native_value
-        if live_value is not None:
+        if live_value is not None and not isinstance(live_value, datetime):
             try:
                 self._restored_value = float(live_value)
             except (TypeError, ValueError):
@@ -497,6 +522,120 @@ class KostalPikoRestoreSensor(KostalPikoSensor, RestoreSensor):
     def native_value(self) -> StateType:
         """Return live value when available, otherwise restored energy value."""
         live_value = super().native_value
-        if live_value is not None:
+        if live_value is not None and not isinstance(live_value, datetime):
             return live_value
         return self._restored_value
+
+
+@dataclass
+class KostalPikoDailyPeakExtraStoredData(SensorExtraStoredData):
+    """Extra stored data for Kostal PIKO daily peak sensors."""
+
+    peak_date: str | None = None
+    peak_power: int | None = None
+    peak_time: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the daily peak sensor data."""
+        data = super().as_dict()
+        data["peak_date"] = self.peak_date
+        data["peak_power"] = self.peak_power
+        data["peak_time"] = self.peak_time
+        return data
+
+    @classmethod
+    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
+        """Initialize stored daily peak sensor state from a dict."""
+        base = SensorExtraStoredData.from_dict(restored)
+        if base is None:
+            return None
+        raw_date = restored.get("peak_date")
+        peak_date = raw_date if isinstance(raw_date, str) else None
+        raw_power = restored.get("peak_power")
+        peak_power: int | None = None
+        if (
+            isinstance(raw_power, int | float)
+            and not isinstance(raw_power, bool)
+            and math.isfinite(raw_power)
+        ):
+            peak_power = int(round(raw_power))
+        raw_time = restored.get("peak_time")
+        peak_time = raw_time if isinstance(raw_time, str) else None
+        return cls(
+            base.native_value,
+            base.native_unit_of_measurement,
+            peak_date,
+            peak_power,
+            peak_time,
+        )
+
+
+class KostalPikoDailyPeakSensor(KostalPikoSensor, RestoreSensor):
+    """Sensor that preserves same-day peak AC power and timestamp across restarts."""
+
+    @property
+    def extra_restore_state_data(self) -> KostalPikoDailyPeakExtraStoredData:
+        """Return daily peak state data to be persisted."""
+        tracker = self.coordinator.daily_peak_tracker
+        return KostalPikoDailyPeakExtraStoredData(
+            self.native_value,
+            self.native_unit_of_measurement,
+            tracker.peak_date.isoformat() if tracker.peak_date is not None else None,
+            tracker.peak_power,
+            tracker.peak_time.isoformat() if tracker.peak_time is not None else None,
+        )
+
+    async def async_get_last_sensor_data(
+        self,
+    ) -> KostalPikoDailyPeakExtraStoredData | None:
+        """Restore Kostal PIKO daily peak extra stored data."""
+        if (
+            restored_last_extra_data := await self.async_get_last_extra_data()
+        ) is None:
+            return None
+        return KostalPikoDailyPeakExtraStoredData.from_dict(
+            restored_last_extra_data.as_dict()
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Restore same-day peak AC power and timestamp into coordinator."""
+        last_data = await self.async_get_last_sensor_data()
+        if last_data is not None:
+            restored_date: date | None = None
+            if last_data.peak_date is not None:
+                try:
+                    restored_date = date.fromisoformat(last_data.peak_date)
+                except ValueError:
+                    restored_date = None
+
+            restored_power: float | None = last_data.peak_power
+            if (
+                restored_power is None
+                and self.entity_description.key == "daily_peak_power"
+                and last_data.native_value is not None
+                and not isinstance(last_data.native_value, bool)
+            ):
+                try:
+                    restored_power = float(last_data.native_value)
+                except (TypeError, ValueError):
+                    restored_power = None
+
+            restored_time: datetime | None = None
+            if last_data.peak_time is not None:
+                restored_time = dt_util.parse_datetime(last_data.peak_time)
+            if (
+                restored_time is None
+                and self.entity_description.key == "daily_peak_time"
+            ):
+                if isinstance(last_data.native_value, datetime):
+                    restored_time = last_data.native_value
+                elif isinstance(last_data.native_value, str):
+                    restored_time = dt_util.parse_datetime(last_data.native_value)
+
+            self.coordinator.seed_daily_peak(
+                restored_power,
+                peak_date=restored_date,
+                peak_time=restored_time,
+            )
+
+        await super().async_added_to_hass()

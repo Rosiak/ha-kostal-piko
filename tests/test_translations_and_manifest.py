@@ -144,6 +144,11 @@ class TestManifestAndTranslations(unittest.TestCase):
         self.assertEqual(manifest["integration_type"], "device")
         self.assertEqual(manifest["requirements"], [])
         self.assertTrue(manifest["config_flow"])
+        self.assertEqual(manifest["version"], "1.1.0")
+        self.assertEqual(
+            manifest["dhcp"],
+            [{"macaddress": "240BB1*"}, {"macaddress": "F07F0C*"}],
+        )
 
         hacs = json.loads((ROOT_DIR / "hacs.json").read_text(encoding="utf-8"))
         self.assertEqual(hacs["name"], "Kostal PIKO")
@@ -187,6 +192,8 @@ class TestManifestAndTranslations(unittest.TestCase):
             )
             if en_placeholders:
                 placeholder_keys_seen.add(leaf_key)
+        self.assertIn("config.flow_title", placeholder_keys_seen)
+        self.assertIn("config.step.dhcp_confirm.description", placeholder_keys_seen)
         self.assertIn("config.step.reauth_confirm.description", placeholder_keys_seen)
 
         # Every status enum option must be translated
@@ -198,12 +205,63 @@ class TestManifestAndTranslations(unittest.TestCase):
         # Every translation_key in sensor.py and binary_sensor.py must match strings.json
         sensor_src = (COMPONENT_DIR / "sensor.py").read_text(encoding="utf-8")
         sensor_keys = _extract_translation_keys(sensor_src)
-        self.assertEqual(len(sensor_keys), 36)
+        self.assertEqual(len(sensor_keys), 38)
         self.assertEqual(sensor_keys, set(strings["entity"]["sensor"].keys()))
 
         binary_src = (COMPONENT_DIR / "binary_sensor.py").read_text(encoding="utf-8")
         binary_keys = _extract_translation_keys(binary_src)
         self.assertEqual(binary_keys, set(strings["entity"]["binary_sensor"].keys()))
+
+    def test_icons_json_valid_hassfest_rules_and_no_hardcoded_icons(self) -> None:
+        icons = json.loads((COMPONENT_DIR / "icons.json").read_text(encoding="utf-8"))
+        self.assertIn("entity", icons)
+
+        sensor_src = (COMPONENT_DIR / "sensor.py").read_text(encoding="utf-8")
+        binary_src = (COMPONENT_DIR / "binary_sensor.py").read_text(encoding="utf-8")
+        sensor_keys = _extract_translation_keys(sensor_src)
+        binary_keys = _extract_translation_keys(binary_src)
+
+        # Icons should live in icons.json rather than hardcoded icon="mdi:..." in platforms
+        self.assertNotIn('icon="mdi:', sensor_src)
+        self.assertNotIn('icon="mdi:', binary_src)
+
+        entity_icons = icons["entity"]
+        self.assertEqual(set(entity_icons.keys()), {"sensor", "binary_sensor"})
+
+        for platform, valid_keys in (
+            ("sensor", sensor_keys),
+            ("binary_sensor", binary_keys),
+        ):
+            platform_icons = entity_icons[platform]
+            self.assertTrue(
+                set(platform_icons.keys()).issubset(valid_keys),
+                f"Unknown {platform} icon keys: {set(platform_icons.keys()) - valid_keys}",
+            )
+            for key, entry in platform_icons.items():
+                default_icon = entry.get("default")
+                self.assertIsInstance(default_icon, str)
+                assert isinstance(default_icon, str)
+                self.assertTrue(
+                    default_icon.startswith("mdi:"),
+                    f"Invalid default icon for {platform}.{key}: {default_icon!r}",
+                )
+                for state_name, state_icon in entry.get("state", {}).items():
+                    self.assertIsInstance(state_icon, str)
+                    self.assertTrue(
+                        state_icon.startswith("mdi:"),
+                        f"Invalid state icon for {platform}.{key}.{state_name}",
+                    )
+                    # Hassfest forbids state icons identical to the default icon
+                    self.assertNotEqual(
+                        state_icon,
+                        default_icon,
+                        f"{platform}.{key}.state.{state_name} must differ from default",
+                    )
+
+        # Every status enum state must have a dedicated icon
+        status_state_icons = entity_icons["sensor"]["status"]["state"]
+        self.assertEqual(set(status_state_icons.keys()), set(STATUS_OPTIONS))
+        self.assertIn("on", entity_icons["binary_sensor"]["producing"]["state"])
 
     def test_modern_ha_and_http_patterns(self) -> None:
         config_flow_src = (COMPONENT_DIR / "config_flow.py").read_text(encoding="utf-8")

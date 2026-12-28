@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import logging
 import math
 from typing import TYPE_CHECKING
@@ -28,7 +28,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from .logic import EnergySpikeGuard, select_scan_interval
+from .logic import DailyPeakTracker, EnergySpikeGuard, select_scan_interval
 from .parser import PikoData, PikoDeviceInfo
 
 if TYPE_CHECKING:
@@ -54,6 +54,7 @@ class KostalPikoCoordinator(DataUpdateCoordinator[PikoData]):
         self.device_info_meta = device_info_meta
         self._initial_data: PikoData | None = initial_data
         self.energy_guard = EnergySpikeGuard()
+        self.daily_peak_tracker = DailyPeakTracker()
         self.consecutive_failures = 0
         self.last_error: str | None = None
         self.poll_ba = device_info_meta.has_ba_sensor
@@ -76,6 +77,45 @@ class KostalPikoCoordinator(DataUpdateCoordinator[PikoData]):
             name=f"{DOMAIN}_{config_entry.entry_id}",
             update_interval=timedelta(seconds=self.day_scan_interval),
         )
+
+    @property
+    def daily_peak_power(self) -> int | None:
+        """Return today's peak AC power in watts."""
+        return self.daily_peak_tracker.peak_power
+
+    @property
+    def daily_peak_time(self) -> datetime | None:
+        """Return the local timestamp when today's peak AC power was reached."""
+        return self.daily_peak_tracker.peak_time
+
+    def seed_daily_peak(
+        self,
+        power: int | float | None,
+        *,
+        peak_date: date | None = None,
+        peak_time: datetime | None = None,
+    ) -> bool:
+        """Seed today's peak AC power and time from restored entity state."""
+        now = dt_util.now()
+        today = now.date()
+        local_peak_time: datetime | None = None
+        if peak_time is not None and peak_time.tzinfo is not None:
+            local_peak_time = (
+                peak_time.astimezone(now.tzinfo)
+                if now.tzinfo is not None
+                else dt_util.as_local(peak_time)
+            )
+            if peak_date is None:
+                peak_date = local_peak_time.date()
+        updated = self.daily_peak_tracker.seed(
+            power,
+            peak_date=peak_date,
+            peak_time=local_peak_time,
+            today=today,
+        )
+        if updated:
+            self.async_update_listeners()
+        return updated
 
     def seed_total_energy(self, value: float | None) -> None:
         """Seed total energy spike guard from restored entity state."""
@@ -167,10 +207,12 @@ class KostalPikoCoordinator(DataUpdateCoordinator[PikoData]):
             )
         data.total_energy = safe_total
 
+        now = dt_util.now()
+
         safe_daily, daily_rejected = self.energy_guard.filter_daily_energy(
             data.daily_energy,
             producing=data.producing,
-            current_date=dt_util.now().date(),
+            current_date=now.date(),
         )
         if daily_rejected:
             _LOGGER.warning(
@@ -179,6 +221,8 @@ class KostalPikoCoordinator(DataUpdateCoordinator[PikoData]):
                 safe_daily,
             )
         data.daily_energy = safe_daily
+
+        self.daily_peak_tracker.update(data.current_power, now)
 
         next_interval = select_scan_interval(
             data.status,

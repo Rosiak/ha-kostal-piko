@@ -14,9 +14,9 @@ Local Home Assistant integration for classic **Kostal PIKO** solar inverters wit
 
 - **100% local & zero external dependencies** — polls the inverter directly over HTTP with no cloud or extra packages.
 - **Auto-detects inverter layout** — 1–3 PV strings, 1–3 AC phases, firmware metadata, and optional BA battery/consumption module.
-- **Extra derived sensors** — per-string DC power (`W`), total DC power (`W`), inverter efficiency (`%`), per-phase AC current (`A`), normalized `status` enum, and `producing` / `problem` binary sensors.
+- **Extra derived sensors** — per-string DC power (`W`), total DC power (`W`), daily peak power (`W`) & peak time, inverter efficiency (`%`), per-phase AC current (`A`), normalized `status` enum, and `producing` / `problem` binary sensors.
 - **Gentle & reliable** — adaptive night polling (`30s` day / `300s` night when off), state restoration across restarts, and spike/glitch protection for the Energy Dashboard.
-- **Full UI setup** — Config Flow, Options Flow, Reconfigure, Reauth, Diagnostics (with host, credentials, serial number, and device/inverter names redacted, including inside error messages), and English + Danish translations.
+- **Full UI setup** — automatic DHCP discovery (with automatic IP updates), Config Flow, Options Flow, Reconfigure, Reauth, Diagnostics (with host, credentials, serial number, and device/inverter names redacted, including inside error messages), dynamic icons, and English + Danish translations.
 
 ## Installation
 
@@ -38,7 +38,9 @@ Copy `custom_components/kostal_piko` into your Home Assistant `config/custom_com
 
 ## Setup
 
-Go to **Settings → Devices & Services → Add Integration → Kostal PIKO** and enter:
+If your inverter is on the same network as Home Assistant, it will normally be **discovered automatically** via DHCP under **Settings → Devices & Services**.
+
+Otherwise, go to **Settings → Devices & Services → Add Integration → Kostal PIKO** and enter:
 
 - **Host:** Inverter IP address or URL (e.g. `192.168.1.50`)
 - **Username / Password:** Web interface login (defaults: `pvserver` / `pvwr`)
@@ -48,7 +50,7 @@ Polling intervals and timeout can be adjusted anytime under **Configure**.
 
 ## Entities
 
-- **Primary:** AC power, DC power, daily energy, total energy, status, per-string power (`String 1–3`), and `Producing` binary sensor.
+- **Primary:** AC power, DC power, daily peak power & time, daily energy, total energy, status, per-string power (`String 1–3`), and `Producing` binary sensor.
 - **Diagnostic:** Inverter efficiency, per-string voltage & current, per-phase voltage & power (plus per-phase current, disabled by default), and `Problem` binary sensor.
 - **BA models (auto-detected):** Solar generator power, grid power, home consumption (total & per-phase), and battery SoC, power, voltage, current, temperature & battery cycles.
 

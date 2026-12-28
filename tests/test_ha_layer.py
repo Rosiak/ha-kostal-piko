@@ -2,18 +2,31 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+import asyncio
+from datetime import UTC, date, datetime, timedelta, timezone
+import json
 from types import SimpleNamespace
 from typing import Any
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from tests._loader import ensure_component_package, ha_module_context
+from tests._loader import (
+    ensure_aiohttp_stub,
+    ensure_component_package,
+    ha_module_context,
+)
 
 ensure_component_package()
+ensure_aiohttp_stub()
 
+from custom_components.kostal_piko.api import (  # noqa: E402
+    KostalPikoAuthError,
+    KostalPikoConnectionError,
+    KostalPikoParseError,
+)
 from custom_components.kostal_piko.const import (  # noqa: E402
     DEFAULT_PASSWORD,
+    DEFAULT_USERNAME,
     DOMAIN,
     STATUS_FEED_IN_MPP,
     STATUS_OFF,
@@ -26,9 +39,13 @@ def _make_piko_data(
     daily_energy: float | None = 0.0,
     total_energy: float | None = 50000.0,
     producing: bool = False,
+    current_power: int | None = None,
 ) -> PikoData:
+    resolved_power = (
+        current_power if current_power is not None else (1200 if producing else 0)
+    )
     return PikoData(
-        current_power=1200 if producing else 0,
+        current_power=resolved_power,
         total_energy=total_energy,
         daily_energy=daily_energy,
         status=STATUS_FEED_IN_MPP if producing else STATUS_OFF,
@@ -101,6 +118,7 @@ def _make_coordinator(
         self.name = name
         self.update_interval = update_interval
         self.data = None
+        self._listeners = {}
 
     with patch.object(coord_mod.DataUpdateCoordinator, "__init__", _stub_base_init):
         coord = coord_mod.KostalPikoCoordinator(
@@ -118,6 +136,7 @@ def _make_config_flow(cf_mod: Any) -> Any:
     flow = cf_mod.KostalPikoConfigFlow()
     flow.flow_id = "test_flow"
     flow.handler = DOMAIN
+    flow.context = {}
     return flow
 
 
@@ -541,6 +560,39 @@ class TestConfigFlowReconfigureAndReauth(unittest.IsolatedAsyncioTestCase):
                 flow_ok_serial.async_update_reload_and_abort.call_args.kwargs,
             )
 
+            # 5. Ignored DHCP discovery entry at the target IP must not block reconfigure
+            ignored_dhcp_entry = SimpleNamespace(
+                entry_id="entry_ignored",
+                unique_id="http://192.168.1.99",
+                source=cf_mod.SOURCE_IGNORE,
+                data={},
+                options={},
+            )
+            flow_ignore = _make_config_flow(cf_mod)
+            flow_ignore._get_reconfigure_entry = MagicMock(return_value=serial_entry)
+            flow_ignore._async_current_entries = MagicMock(
+                return_value=[serial_entry, ignored_dhcp_entry]
+            )
+            flow_ignore._async_validate_input = AsyncMock(
+                return_value=(
+                    "http://192.168.1.99",
+                    _make_device_info(serial_number="SN-111"),
+                    {},
+                )
+            )
+            flow_ignore.async_update_reload_and_abort = MagicMock(
+                return_value={"type": "abort", "reason": "reconfigure_successful"}
+            )
+            res_ignore = await flow_ignore.async_step_reconfigure(user_input)
+            self.assertEqual(res_ignore["reason"], "reconfigure_successful")
+            flow_ignore._async_current_entries.assert_called_once_with(
+                include_ignore=False
+            )
+            flow_ignore.async_update_reload_and_abort.assert_called_once_with(
+                serial_entry,
+                data_updates=expected_updates,
+            )
+
     async def test_reauth_confirm_verifies_serial_identity(self) -> None:
         with ha_module_context("config_flow") as (cf_mod,):
             user_input = {"username": "pvserver", "password": "updated_pw"}
@@ -712,3 +764,708 @@ class TestConfigFlowReconfigureAndReauth(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(errors, {"base": "cannot_connect"})
                     joined_logs = "\n".join(logs.output)
                     self.assertNotIn("supersecret", joined_logs)
+
+
+class TestConfigFlowDhcpDiscovery(unittest.IsolatedAsyncioTestCase):
+    """Verify DHCP discovery flow, IP updates, auth prompts, and non-PIKO rejection."""
+
+    async def test_dhcp_discovers_default_creds_inverter_and_confirms(self) -> None:
+        with ha_module_context("config_flow") as (cf_mod,):
+            flow = _make_config_flow(cf_mod)
+            flow._async_current_entries = MagicMock(return_value=[])
+            flow.async_set_unique_id = AsyncMock()
+            flow._abort_if_unique_id_configured = MagicMock()
+            flow._async_validate_connection = AsyncMock(
+                return_value=_make_device_info(serial_number="SN-PIKO-55")
+            )
+
+            discovery = cf_mod.DhcpServiceInfo(
+                ip="192.168.1.77",
+                hostname="piko",
+                macaddress="240bb1000001",
+            )
+            form_res = await flow.async_step_dhcp(discovery)
+            self.assertEqual(form_res["type"], "form")
+            self.assertEqual(form_res["step_id"], "dhcp_confirm")
+            self.assertEqual(
+                flow.context["title_placeholders"],
+                {"name": "PIKO 5.5", "host": "192.168.1.77"},
+            )
+            self.assertEqual(
+                form_res["description_placeholders"],
+                {"name": "PIKO 5.5", "host": "192.168.1.77"},
+            )
+            flow.async_set_unique_id.assert_awaited_once_with("SN-PIKO-55")
+            flow._abort_if_unique_id_configured.assert_called_once_with(
+                updates={"host": "http://192.168.1.77"}
+            )
+            # Default credentials already succeeded -> confirmation only asks for optional name
+            mapping = getattr(form_res["data_schema"], "schema", form_res["data_schema"])
+            field_names = {getattr(k, "schema", getattr(k, "key", k)) for k in mapping}
+            self.assertEqual(field_names, {"name"})
+
+            create_res = await flow.async_step_dhcp_confirm({"name": "Roof Solar"})
+            self.assertEqual(create_res["type"], "create_entry")
+            self.assertEqual(create_res["title"], "Roof Solar")
+            self.assertEqual(
+                create_res["data"],
+                {
+                    "host": "http://192.168.1.77",
+                    "username": DEFAULT_USERNAME,
+                    "password": DEFAULT_PASSWORD,
+                },
+            )
+
+    async def test_dhcp_skips_already_configured_host_without_network_probe(
+        self,
+    ) -> None:
+        with ha_module_context("config_flow") as (cf_mod,):
+            existing = SimpleNamespace(
+                entry_id="entry_1",
+                unique_id="SN-PIKO-55",
+                data={"host": "http://192.168.1.50"},
+            )
+            flow = _make_config_flow(cf_mod)
+            flow._async_current_entries = MagicMock(return_value=[existing])
+            flow._async_validate_connection = AsyncMock()
+
+            discovery = cf_mod.DhcpServiceInfo(
+                ip="192.168.1.50",
+                hostname="piko",
+                macaddress="240bb1000001",
+            )
+            res = await flow.async_step_dhcp(discovery)
+            self.assertEqual(res["type"], "abort")
+            self.assertEqual(res["reason"], "already_configured")
+            flow._async_validate_connection.assert_not_awaited()
+
+    async def test_dhcp_prompts_for_credentials_on_auth_error_without_password_echo(
+        self,
+    ) -> None:
+        with ha_module_context("config_flow") as (cf_mod,):
+            flow = _make_config_flow(cf_mod)
+            flow._async_current_entries = MagicMock(return_value=[])
+            flow.async_set_unique_id = AsyncMock()
+            flow._abort_if_unique_id_configured = MagicMock()
+            flow._async_validate_connection = AsyncMock(
+                side_effect=KostalPikoAuthError("401 Unauthorized")
+            )
+
+            discovery = cf_mod.DhcpServiceInfo(
+                ip="192.168.1.88",
+                hostname="piko",
+                macaddress="f07f0c000002",
+            )
+            form_res = await flow.async_step_dhcp(discovery)
+            self.assertEqual(form_res["type"], "form")
+            self.assertEqual(form_res["step_id"], "dhcp_confirm")
+            pw_key = _find_schema_key(form_res["data_schema"], "password")
+            self.assertIsInstance(pw_key, cf_mod.vol.Required)
+            self.assertIsNone(_get_schema_default(cf_mod, pw_key))
+
+            # Failed credential submit must not echo password back in schema default
+            flow._async_validate_input = AsyncMock(
+                return_value=(None, None, {"base": "invalid_auth"})
+            )
+            retry_res = await flow.async_step_dhcp_confirm(
+                {
+                    "username": "pvserver",
+                    "password": "wrong_secret_password",
+                    "name": "",
+                }
+            )
+            self.assertEqual(retry_res["type"], "form")
+            self.assertEqual(retry_res["errors"], {"base": "invalid_auth"})
+            retry_pw_key = _find_schema_key(retry_res["data_schema"], "password")
+            self.assertIsNone(_get_schema_default(cf_mod, retry_pw_key))
+
+            # Valid credentials update serial unique_id (and existing IP/creds if known)
+            flow._async_validate_input = AsyncMock(
+                return_value=(
+                    "http://192.168.1.88",
+                    _make_device_info(serial_number="SN-AUTH-99"),
+                    {},
+                )
+            )
+            flow.async_set_unique_id.reset_mock()
+            flow._abort_if_unique_id_configured.reset_mock()
+            ok_res = await flow.async_step_dhcp_confirm(
+                {
+                    "username": "pvserver",
+                    "password": "custom_password",
+                    "name": "",
+                }
+            )
+            self.assertEqual(ok_res["type"], "create_entry")
+            self.assertEqual(ok_res["title"], "PIKO 5.5")
+            flow.async_set_unique_id.assert_awaited_once_with("SN-AUTH-99")
+            flow._abort_if_unique_id_configured.assert_called_once_with(
+                updates={
+                    "host": "http://192.168.1.88",
+                    "username": "pvserver",
+                    "password": "custom_password",
+                }
+            )
+
+    async def test_dhcp_silently_aborts_non_piko_or_unreachable_devices(self) -> None:
+        with ha_module_context("config_flow") as (cf_mod,):
+            for side_effect in (
+                KostalPikoConnectionError("HTTP 404"),
+                KostalPikoParseError("Not classic PIKO HTML"),
+            ):
+                with self.subTest(side_effect=type(side_effect).__name__):
+                    flow = _make_config_flow(cf_mod)
+                    flow._async_current_entries = MagicMock(return_value=[])
+                    flow._async_validate_connection = AsyncMock(side_effect=side_effect)
+                    discovery = cf_mod.DhcpServiceInfo(
+                        ip="192.168.1.90",
+                        hostname="plenticore",
+                        macaddress="240bb1000003",
+                    )
+                    res = await flow.async_step_dhcp(discovery)
+                    self.assertEqual(res["type"], "abort")
+                    self.assertEqual(res["reason"], "not_supported")
+
+            # Malformed IP also aborts cleanly with not_supported
+            flow_bad_ip = _make_config_flow(cf_mod)
+            flow_bad_ip._async_current_entries = MagicMock(return_value=[])
+            res_bad = await flow_bad_ip.async_step_dhcp(
+                cf_mod.DhcpServiceInfo(
+                    ip="not a valid ip\n",
+                    hostname="unknown",
+                    macaddress="240bb1000004",
+                )
+            )
+            self.assertEqual(res_bad["type"], "abort")
+            self.assertEqual(res_bad["reason"], "not_supported")
+
+    async def test_dhcp_edge_cases_abort_propagation_ignore_serial_none_and_ipv6(
+        self,
+    ) -> None:
+        with ha_module_context("config_flow") as (cf_mod,):
+
+            class _FakeAbortFlow(Exception):
+                def __init__(self, reason: str) -> None:
+                    super().__init__(reason)
+                    self.reason = reason
+
+            # 1. Real HA AbortFlow from _abort_if_unique_id_configured propagates on IP update
+            flow_abort = _make_config_flow(cf_mod)
+            flow_abort._async_current_entries = MagicMock(return_value=[])
+            flow_abort.async_set_unique_id = AsyncMock(
+                return_value=SimpleNamespace(source="user")
+            )
+            flow_abort._abort_if_unique_id_configured = MagicMock(
+                side_effect=_FakeAbortFlow("already_configured")
+            )
+            flow_abort._async_validate_connection = AsyncMock(
+                return_value=_make_device_info(serial_number="SN-EXISTING")
+            )
+            with self.assertRaises(_FakeAbortFlow) as exc_ctx:
+                await flow_abort.async_step_dhcp(
+                    cf_mod.DhcpServiceInfo(
+                        ip="192.168.1.91",
+                        hostname="piko",
+                        macaddress="240bb1000005",
+                    )
+                )
+            self.assertEqual(exc_ctx.exception.reason, "already_configured")
+            flow_abort._abort_if_unique_id_configured.assert_called_once_with(
+                updates={"host": "http://192.168.1.91"}
+            )
+
+            # 2. SOURCE_IGNORE entry must NOT receive host/credential updates
+            flow_ignored = _make_config_flow(cf_mod)
+            flow_ignored._async_current_entries = MagicMock(return_value=[])
+            flow_ignored.async_set_unique_id = AsyncMock(
+                return_value=SimpleNamespace(source=cf_mod.SOURCE_IGNORE)
+            )
+            flow_ignored._abort_if_unique_id_configured = MagicMock(
+                side_effect=_FakeAbortFlow("already_configured")
+            )
+            flow_ignored._async_validate_connection = AsyncMock(
+                side_effect=KostalPikoAuthError("401")
+            )
+            # First step shows auth form (ignore stub not raised on host unique_id here)
+            flow_ignored._abort_if_unique_id_configured.side_effect = None
+            await flow_ignored.async_step_dhcp(
+                cf_mod.DhcpServiceInfo(
+                    ip="192.168.1.92",
+                    hostname="piko",
+                    macaddress="240bb1000006",
+                )
+            )
+            flow_ignored._abort_if_unique_id_configured.reset_mock()
+            flow_ignored._abort_if_unique_id_configured.side_effect = _FakeAbortFlow(
+                "already_configured"
+            )
+            flow_ignored._async_validate_input = AsyncMock(
+                return_value=(
+                    "http://192.168.1.92",
+                    _make_device_info(serial_number="SN-IGNORED"),
+                    {},
+                )
+            )
+            with self.assertRaises(_FakeAbortFlow):
+                await flow_ignored.async_step_dhcp_confirm(
+                    {
+                        "username": "pvserver",
+                        "password": "secret_not_persisted",
+                        "name": "",
+                    }
+                )
+            flow_ignored._abort_if_unique_id_configured.assert_called_once_with()
+
+            # 3. serial_number=None + bare IPv6 discovery falls back to host unique_id
+            flow_v6 = _make_config_flow(cf_mod)
+            flow_v6._async_current_entries = MagicMock(return_value=[])
+            flow_v6.async_set_unique_id = AsyncMock(return_value=None)
+            flow_v6._abort_if_unique_id_configured = MagicMock()
+            flow_v6._async_validate_connection = AsyncMock(
+                return_value=_make_device_info(serial_number=None)
+            )
+            res_v6 = await flow_v6.async_step_dhcp(
+                cf_mod.DhcpServiceInfo(
+                    ip="2001:db8::1",
+                    hostname="piko",
+                    macaddress="240bb1000007",
+                )
+            )
+            self.assertEqual(res_v6["type"], "form")
+            flow_v6.async_set_unique_id.assert_awaited_once_with("http://[2001:db8::1]")
+
+            # 4. Concurrent manual setup at same host aborts in dhcp_confirm
+            flow_v6._async_current_entries = MagicMock(
+                return_value=[
+                    SimpleNamespace(
+                        entry_id="entry_race",
+                        unique_id="SN-RACE",
+                        data={"host": "http://[2001:db8::1]"},
+                    )
+                ]
+            )
+            race_res = await flow_v6.async_step_dhcp_confirm({"name": ""})
+            self.assertEqual(race_res["type"], "abort")
+            self.assertEqual(race_res["reason"], "already_configured")
+
+
+class TestCoordinatorAndSensorDailyPeak(unittest.IsolatedAsyncioTestCase):
+    """Verify daily_peak_power and daily_peak_time tracking, reset, and restore."""
+
+    async def test_peak_sensor_descriptions_and_coordinator_midnight_reset(
+        self,
+    ) -> None:
+        tz = timezone(timedelta(hours=1))
+        with ha_module_context("coordinator", "sensor") as (coord_mod, sensor_mod):
+            power_desc = next(
+                d for d in sensor_mod.SENSOR_DESCRIPTIONS if d.key == "daily_peak_power"
+            )
+            time_desc = next(
+                d for d in sensor_mod.SENSOR_DESCRIPTIONS if d.key == "daily_peak_time"
+            )
+            self.assertEqual(power_desc.device_class, sensor_mod.SensorDeviceClass.POWER)
+            self.assertEqual(
+                power_desc.state_class, sensor_mod.SensorStateClass.MEASUREMENT
+            )
+            self.assertEqual(power_desc.native_unit_of_measurement, "W")
+            self.assertEqual(
+                time_desc.device_class, sensor_mod.SensorDeviceClass.TIMESTAMP
+            )
+            self.assertIsNone(time_desc.state_class)
+            self.assertIsNone(time_desc.native_unit_of_measurement)
+
+            client = SimpleNamespace(
+                base_url="http://192.168.1.50",
+                async_fetch_data=AsyncMock(),
+            )
+            meta = _make_device_info()
+            entry = SimpleNamespace(
+                unique_id="9050500000123",
+                entry_id="entry_peak",
+                title="PIKO 5.5",
+                options={},
+            )
+            coord = _make_coordinator(coord_mod, entry=entry, client=client, meta=meta)
+            entry.runtime_data = coord
+
+            added: list[Any] = []
+            await sensor_mod.async_setup_entry(None, entry, added.extend)
+            peak_power = next(
+                e for e in added if e.entity_description.key == "daily_peak_power"
+            )
+            peak_time = next(
+                e for e in added if e.entity_description.key == "daily_peak_time"
+            )
+            self.assertIsInstance(peak_power, sensor_mod.KostalPikoDailyPeakSensor)
+            self.assertIsInstance(peak_time, sensor_mod.KostalPikoDailyPeakSensor)
+
+            # Day 1 morning -> noon peak -> afternoon dip -> Day 2 midnight reset
+            t_noon = datetime(2026, 12, 26, 12, 20, tzinfo=tz)
+            polls = [
+                (
+                    datetime(2026, 12, 26, 9, 0, tzinfo=tz),
+                    _make_piko_data(daily_energy=0.5, producing=True, current_power=1100),
+                ),
+                (
+                    t_noon,
+                    _make_piko_data(daily_energy=4.2, producing=True, current_power=3650),
+                ),
+                (
+                    datetime(2026, 12, 26, 15, 0, tzinfo=tz),
+                    _make_piko_data(daily_energy=8.1, producing=True, current_power=900),
+                ),
+                (
+                    datetime(2026, 12, 27, 0, 3, tzinfo=tz),
+                    _make_piko_data(daily_energy=0.0, producing=False, current_power=0),
+                ),
+            ]
+            for poll_time, payload in polls[:3]:
+                client.async_fetch_data.return_value = payload
+                with patch.object(coord_mod.dt_util, "now", return_value=poll_time):
+                    coord.data = await coord._async_update_data()
+
+            self.assertEqual(peak_power.native_value, 3650)
+            self.assertEqual(peak_time.native_value, t_noon)
+
+            # Midnight poll resets daily_peak_power to 0 and daily_peak_time to None
+            client.async_fetch_data.return_value = polls[3][1]
+            with patch.object(coord_mod.dt_util, "now", return_value=polls[3][0]):
+                coord.data = await coord._async_update_data()
+
+            self.assertEqual(peak_power.native_value, 0)
+            self.assertIsNone(peak_time.native_value)
+
+    async def test_daily_peak_extra_stored_data_and_restore_orders(self) -> None:
+        tz = timezone(timedelta(hours=1))
+        t_peak = datetime(2026, 12, 26, 12, 15, tzinfo=tz)
+        t_restart = datetime(2026, 12, 26, 14, 0, tzinfo=tz)
+
+        with ha_module_context("coordinator", "sensor") as (coord_mod, sensor_mod):
+            extra_cls = sensor_mod.KostalPikoDailyPeakExtraStoredData
+            power_desc = next(
+                d for d in sensor_mod.SENSOR_DESCRIPTIONS if d.key == "daily_peak_power"
+            )
+            time_desc = next(
+                d for d in sensor_mod.SENSOR_DESCRIPTIONS if d.key == "daily_peak_time"
+            )
+            entry = SimpleNamespace(
+                unique_id="9050500000123",
+                entry_id="entry_peak",
+                title="PIKO 5.5",
+                options={},
+            )
+            client = SimpleNamespace(base_url="http://192.168.1.50")
+            meta = _make_device_info()
+
+            # Extra stored data serializes cleanly to JSON for both power and datetime sensors
+            coord_save = _make_coordinator(coord_mod, entry=entry, client=client, meta=meta)
+            coord_save.daily_peak_tracker.update(3400, t_peak)
+            save_power = sensor_mod.KostalPikoDailyPeakSensor(coord_save, power_desc)
+            save_time = sensor_mod.KostalPikoDailyPeakSensor(coord_save, time_desc)
+
+            power_dict = save_power.extra_restore_state_data.as_dict()
+            time_dict = save_time.extra_restore_state_data.as_dict()
+            json.dumps(power_dict)
+            json.dumps(time_dict)
+
+            parsed_time = extra_cls.from_dict(time_dict)
+            self.assertIsNotNone(parsed_time)
+            assert parsed_time is not None
+            self.assertEqual(parsed_time.native_value, t_peak)
+            self.assertEqual(parsed_time.peak_power, 3400)
+            self.assertEqual(parsed_time.peak_date, "2026-12-26")
+
+            # Bool / non-finite peak_power is ignored safely in from_dict
+            bad_extra = extra_cls.from_dict(
+                {
+                    "native_value": 100,
+                    "native_unit_of_measurement": "W",
+                    "peak_date": 123,
+                    "peak_power": True,
+                    "peak_time": 456,
+                }
+            )
+            self.assertIsNotNone(bad_extra)
+            assert bad_extra is not None
+            self.assertIsNone(bad_extra.peak_date)
+            self.assertIsNone(bad_extra.peak_power)
+            self.assertIsNone(bad_extra.peak_time)
+
+            # Daytime restart: both restore orders recover 3400 W @ 12:15 over live 1800 W @ 14:00
+            for order in (("power", "time"), ("time", "power")):
+                with self.subTest(order=order):
+                    coord = _make_coordinator(
+                        coord_mod,
+                        entry=entry,
+                        client=client,
+                        meta=meta,
+                        data=_make_piko_data(producing=True, current_power=1800),
+                    )
+                    coord.daily_peak_tracker.update(1800, t_restart)
+                    coord.async_update_listeners = MagicMock()
+
+                    s_power = sensor_mod.KostalPikoDailyPeakSensor(coord, power_desc)
+                    s_time = sensor_mod.KostalPikoDailyPeakSensor(coord, time_desc)
+                    s_power.async_get_last_extra_data = AsyncMock(
+                        return_value=SimpleNamespace(as_dict=power_dict.copy)
+                    )
+                    s_time.async_get_last_extra_data = AsyncMock(
+                        return_value=SimpleNamespace(as_dict=time_dict.copy)
+                    )
+
+                    sensors = (
+                        (s_power, s_time) if order[0] == "power" else (s_time, s_power)
+                    )
+                    with (
+                        patch.object(
+                            sensor_mod.KostalPikoSensor,
+                            "async_added_to_hass",
+                            new_callable=AsyncMock,
+                        ),
+                        patch.object(
+                            coord_mod.dt_util, "now", return_value=t_restart
+                        ),
+                    ):
+                        await sensors[0].async_added_to_hass()
+                        # Even after only the first sensor restores, both values are recovered
+                        self.assertEqual(s_power.native_value, 3400)
+                        self.assertEqual(s_time.native_value, t_peak)
+                        self.assertEqual(coord.async_update_listeners.call_count, 1)
+
+                        await sensors[1].async_added_to_hass()
+                        # Second sensor is an idempotent no-op
+                        self.assertEqual(coord.async_update_listeners.call_count, 1)
+                        self.assertEqual(s_power.native_value, 3400)
+                        self.assertEqual(s_time.native_value, t_peak)
+
+            # Daytime restart where live power beats stored peak keeps live peak + time
+            coord_higher = _make_coordinator(
+                coord_mod,
+                entry=entry,
+                client=client,
+                meta=meta,
+                data=_make_piko_data(producing=True, current_power=4100),
+            )
+            coord_higher.daily_peak_tracker.update(4100, t_restart)
+            coord_higher.async_update_listeners = MagicMock()
+            s_hi_power = sensor_mod.KostalPikoDailyPeakSensor(coord_higher, power_desc)
+            s_hi_time = sensor_mod.KostalPikoDailyPeakSensor(coord_higher, time_desc)
+            s_hi_power.async_get_last_extra_data = AsyncMock(
+                return_value=SimpleNamespace(as_dict=power_dict.copy)
+            )
+            s_hi_time.async_get_last_extra_data = AsyncMock(
+                return_value=SimpleNamespace(as_dict=time_dict.copy)
+            )
+            with (
+                patch.object(
+                    sensor_mod.KostalPikoSensor,
+                    "async_added_to_hass",
+                    new_callable=AsyncMock,
+                ),
+                patch.object(coord_mod.dt_util, "now", return_value=t_restart),
+            ):
+                await s_hi_power.async_added_to_hass()
+                await s_hi_time.async_added_to_hass()
+            self.assertEqual(s_hi_power.native_value, 4100)
+            self.assertEqual(s_hi_time.native_value, t_restart)
+            coord_higher.async_update_listeners.assert_not_called()
+
+            # Overnight restart on next day discards yesterday's peak cleanly
+            t_next_morning = datetime(2026, 12, 27, 2, 0, tzinfo=tz)
+            coord_next = _make_coordinator(
+                coord_mod,
+                entry=entry,
+                client=client,
+                meta=meta,
+                data=_make_piko_data(producing=False, current_power=0),
+            )
+            coord_next.daily_peak_tracker.update(0, t_next_morning)
+            s_next_power = sensor_mod.KostalPikoDailyPeakSensor(coord_next, power_desc)
+            s_next_time = sensor_mod.KostalPikoDailyPeakSensor(coord_next, time_desc)
+            s_next_power.async_get_last_extra_data = AsyncMock(
+                return_value=SimpleNamespace(as_dict=power_dict.copy)
+            )
+            s_next_time.async_get_last_extra_data = AsyncMock(
+                return_value=SimpleNamespace(as_dict=time_dict.copy)
+            )
+            with (
+                patch.object(
+                    sensor_mod.KostalPikoSensor,
+                    "async_added_to_hass",
+                    new_callable=AsyncMock,
+                ),
+                patch.object(coord_mod.dt_util, "now", return_value=t_next_morning),
+            ):
+                await s_next_power.async_added_to_hass()
+                await s_next_time.async_added_to_hass()
+            self.assertEqual(s_next_power.native_value, 0)
+            self.assertIsNone(s_next_time.native_value)
+
+            # UTC-serialized peak_time crossing local midnight maps to local date cleanly
+            coord_tz = _make_coordinator(coord_mod, entry=entry, client=client, meta=meta)
+            utc_peak = datetime(2026, 12, 25, 23, 30, tzinfo=UTC)
+            with patch.object(coord_mod.dt_util, "now", return_value=t_restart):
+                self.assertTrue(
+                    coord_tz.seed_daily_peak(1500, peak_date=None, peak_time=utc_peak)
+                )
+            self.assertEqual(coord_tz.daily_peak_power, 1500)
+            self.assertEqual(coord_tz.daily_peak_time, utc_peak.astimezone(tz))
+
+            # Fallback branches when peak_power or peak_time is missing in extra data
+            coord_fb_power = _make_coordinator(
+                coord_mod, entry=entry, client=client, meta=meta
+            )
+            s_fb_power = sensor_mod.KostalPikoDailyPeakSensor(coord_fb_power, power_desc)
+            fb_power_payload = {
+                "native_value": 2750,
+                "native_unit_of_measurement": "W",
+                "peak_date": "2026-12-26",
+                "peak_power": None,
+                "peak_time": t_peak.isoformat(),
+            }
+            s_fb_power.async_get_last_extra_data = AsyncMock(
+                return_value=SimpleNamespace(as_dict=fb_power_payload.copy)
+            )
+            with (
+                patch.object(
+                    sensor_mod.KostalPikoSensor,
+                    "async_added_to_hass",
+                    new_callable=AsyncMock,
+                ),
+                patch.object(coord_mod.dt_util, "now", return_value=t_restart),
+            ):
+                await s_fb_power.async_added_to_hass()
+            self.assertEqual(coord_fb_power.daily_peak_power, 2750)
+            self.assertEqual(coord_fb_power.daily_peak_time, t_peak)
+
+            for raw_native_time in (t_peak, t_peak.isoformat()):
+                with self.subTest(raw_native_time=type(raw_native_time).__name__):
+                    coord_fb_time = _make_coordinator(
+                        coord_mod, entry=entry, client=client, meta=meta
+                    )
+                    s_fb_time = sensor_mod.KostalPikoDailyPeakSensor(
+                        coord_fb_time, time_desc
+                    )
+                    fb_time_payload = {
+                        "native_value": raw_native_time,
+                        "native_unit_of_measurement": None,
+                        "peak_date": "2026-12-26",
+                        "peak_power": 2800,
+                        "peak_time": "not-a-timestamp",
+                    }
+                    s_fb_time.async_get_last_extra_data = AsyncMock(
+                        return_value=SimpleNamespace(as_dict=fb_time_payload.copy)
+                    )
+                    with (
+                        patch.object(
+                            sensor_mod.KostalPikoSensor,
+                            "async_added_to_hass",
+                            new_callable=AsyncMock,
+                        ),
+                        patch.object(coord_mod.dt_util, "now", return_value=t_restart),
+                    ):
+                        await s_fb_time.async_added_to_hass()
+                    self.assertEqual(coord_fb_time.daily_peak_power, 2800)
+                    self.assertEqual(coord_fb_time.daily_peak_time, t_peak)
+
+            # Seeding notifies already-registered sibling listener without self-notifying
+            coord_live = _make_coordinator(
+                coord_mod,
+                entry=entry,
+                client=client,
+                meta=meta,
+                data=_make_piko_data(producing=True, current_power=1800),
+            )
+            coord_live.daily_peak_tracker.update(1800, t_restart)
+            sibling_notified = MagicMock()
+            coord_live._listeners["sibling"] = (sibling_notified, None)
+            s_notify = sensor_mod.KostalPikoDailyPeakSensor(coord_live, power_desc)
+            s_notify._handle_coordinator_update = MagicMock()
+            s_notify.async_get_last_extra_data = AsyncMock(
+                return_value=SimpleNamespace(as_dict=power_dict.copy)
+            )
+
+            async def _subscribe_self() -> None:
+                coord_live._listeners["self"] = (
+                    s_notify._handle_coordinator_update,
+                    None,
+                )
+
+            with (
+                patch.object(
+                    sensor_mod.KostalPikoSensor,
+                    "async_added_to_hass",
+                    side_effect=_subscribe_self,
+                ),
+                patch.object(coord_mod.dt_util, "now", return_value=t_restart),
+            ):
+                await s_notify.async_added_to_hass()
+            sibling_notified.assert_called_once()
+            s_notify._handle_coordinator_update.assert_not_called()
+            self.assertIn("self", coord_live._listeners)
+
+            # Concurrent startup: daily_peak_power seeding must not fire RestoreSensor early
+            daily_energy_desc = next(
+                d for d in sensor_mod.SENSOR_DESCRIPTIONS if d.key == "daily_energy"
+            )
+            coord_race = _make_coordinator(
+                coord_mod,
+                entry=entry,
+                client=client,
+                meta=meta,
+                data=_make_piko_data(
+                    daily_energy=0.0, producing=True, current_power=1800
+                ),
+            )
+            coord_race.daily_peak_tracker.update(1800, t_restart)
+
+            s_energy = sensor_mod.KostalPikoRestoreSensor(coord_race, daily_energy_desc)
+            s_peak = sensor_mod.KostalPikoDailyPeakSensor(coord_race, power_desc)
+            energy_callbacks: list[Any] = []
+            s_energy._handle_coordinator_update = MagicMock(
+                side_effect=lambda: energy_callbacks.append(s_energy.native_value)
+            )
+            peak_done = asyncio.Event()
+
+            async def _slow_energy_extra() -> Any:
+                await peak_done.wait()
+                return SimpleNamespace(
+                    as_dict=lambda: {
+                        "native_value": 12.5,
+                        "native_unit_of_measurement": "kWh",
+                        "last_daily_date": "2026-12-26",
+                    }
+                )
+
+            async def _fast_peak_extra() -> Any:
+                return SimpleNamespace(as_dict=power_dict.copy)
+
+            s_energy.async_get_last_extra_data = _slow_energy_extra
+            s_peak.async_get_last_extra_data = _fast_peak_extra
+
+            async def _subscribe_entity(entity_self: Any) -> None:
+                coord_race._listeners[entity_self.entity_description.key] = (
+                    entity_self._handle_coordinator_update,
+                    None,
+                )
+                if entity_self is s_peak:
+                    peak_done.set()
+
+            with (
+                patch.object(
+                    sensor_mod.KostalPikoSensor,
+                    "async_added_to_hass",
+                    autospec=True,
+                    side_effect=_subscribe_entity,
+                ),
+                patch.object(coord_mod.dt_util, "now", return_value=t_restart),
+            ):
+                await asyncio.gather(
+                    s_energy.async_added_to_hass(),
+                    s_peak.async_added_to_hass(),
+                )
+            self.assertEqual(energy_callbacks, [])
+            self.assertEqual(s_energy.native_value, 12.5)
+            self.assertEqual(s_peak.native_value, 3400)
+            self.assertIn("daily_energy", coord_race._listeners)
+            self.assertIn("daily_peak_power", coord_race._listeners)

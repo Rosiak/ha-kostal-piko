@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import (
+    SOURCE_IGNORE,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -24,6 +25,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 import voluptuous as vol
 
 from .api import (
@@ -57,11 +59,21 @@ from .parser import PikoDeviceInfo
 
 _LOGGER = logging.getLogger(__name__)
 
+DHCP_DISCOVERY_TIMEOUT = 5
+
 
 class KostalPikoConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Kostal PIKO."""
 
     VERSION = 1
+
+    def __init__(self) -> None:
+        """Initialize the config flow."""
+        super().__init__()
+        self._discovered_host: str = ""
+        self._discovered_ip: str = ""
+        self._discovered_info: PikoDeviceInfo | None = None
+        self._discovered_auth_required: bool = False
 
     async def _async_validate_connection(
         self,
@@ -197,6 +209,189 @@ class KostalPikoConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
+    async def async_step_dhcp(
+        self, discovery_info: DhcpServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle DHCP discovery of a KOSTAL device on the local network."""
+        try:
+            normalized_host = normalize_host(discovery_info.ip)
+        except ValueError:
+            return self.async_abort(reason="not_supported")
+
+        for existing_entry in self._async_current_entries():
+            if (
+                existing_entry.unique_id == normalized_host
+                or existing_entry.data.get(CONF_HOST) == normalized_host
+            ):
+                return self.async_abort(reason="already_configured")
+
+        try:
+            info = await self._async_validate_connection(
+                host=normalized_host,
+                username=DEFAULT_USERNAME,
+                password=DEFAULT_PASSWORD,
+                timeout=DHCP_DISCOVERY_TIMEOUT,
+            )
+        except KostalPikoAuthError:
+            await self.async_set_unique_id(normalized_host)
+            self._abort_if_unique_id_configured()
+            self._discovered_host = normalized_host
+            self._discovered_ip = discovery_info.ip
+            self._discovered_info = None
+            self._discovered_auth_required = True
+        except (KostalPikoConnectionError, KostalPikoParseError):
+            # Ignore non-PIKO KOSTAL devices (e.g. Plenticore / PIKO IQ) silently.
+            return self.async_abort(reason="not_supported")
+        else:
+            if info.serial_number:
+                existing = await self.async_set_unique_id(info.serial_number)
+                if (
+                    existing is not None
+                    and getattr(existing, "source", None) == SOURCE_IGNORE
+                ):
+                    self._abort_if_unique_id_configured()
+                else:
+                    self._abort_if_unique_id_configured(
+                        updates={CONF_HOST: normalized_host}
+                    )
+            else:
+                await self.async_set_unique_id(normalized_host)
+                self._abort_if_unique_id_configured()
+            self._discovered_host = normalized_host
+            self._discovered_ip = discovery_info.ip
+            self._discovered_info = info
+            self._discovered_auth_required = False
+
+        display_name = (
+            (self._discovered_info.model or self._discovered_info.name)
+            if self._discovered_info is not None
+            else None
+        ) or DEFAULT_NAME
+        self.context["title_placeholders"] = {
+            "name": display_name,
+            "host": discovery_info.ip,
+        }
+        return await self.async_step_dhcp_confirm()
+
+    async def async_step_dhcp_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm adding a DHCP-discovered Kostal PIKO inverter."""
+        errors: dict[str, str] = {}
+        display_name = (
+            (self._discovered_info.model or self._discovered_info.name)
+            if self._discovered_info is not None
+            else None
+        ) or DEFAULT_NAME
+
+        if user_input is not None:
+            if not self._discovered_auth_required and self._discovered_info is not None:
+                self._abort_if_unique_id_configured()
+                for existing_entry in self._async_current_entries():
+                    if (
+                        existing_entry.unique_id == self._discovered_host
+                        or existing_entry.data.get(CONF_HOST) == self._discovered_host
+                    ):
+                        return self.async_abort(reason="already_configured")
+
+                custom_name = (user_input.get(CONF_NAME) or "").strip()
+                title = (
+                    custom_name
+                    or self._discovered_info.model
+                    or self._discovered_info.name
+                    or DEFAULT_NAME
+                )
+                return self.async_create_entry(
+                    title=title,
+                    data={
+                        CONF_HOST: self._discovered_host,
+                        CONF_USERNAME: DEFAULT_USERNAME,
+                        CONF_PASSWORD: DEFAULT_PASSWORD,
+                    },
+                )
+
+            _, info, errors = await self._async_validate_input(
+                host=self._discovered_host,
+                username=user_input[CONF_USERNAME],
+                password=user_input[CONF_PASSWORD],
+                context="dhcp",
+            )
+            if not errors and info is not None:
+                if info.serial_number:
+                    existing = await self.async_set_unique_id(info.serial_number)
+                    if (
+                        existing is not None
+                        and getattr(existing, "source", None) == SOURCE_IGNORE
+                    ):
+                        self._abort_if_unique_id_configured()
+                    else:
+                        self._abort_if_unique_id_configured(
+                            updates={
+                                CONF_HOST: self._discovered_host,
+                                CONF_USERNAME: user_input[CONF_USERNAME],
+                                CONF_PASSWORD: user_input[CONF_PASSWORD],
+                            }
+                        )
+                else:
+                    await self.async_set_unique_id(self._discovered_host)
+                    self._abort_if_unique_id_configured()
+
+                for existing_entry in self._async_current_entries():
+                    if (
+                        existing_entry.unique_id == self._discovered_host
+                        or existing_entry.data.get(CONF_HOST) == self._discovered_host
+                    ):
+                        return self.async_abort(reason="already_configured")
+
+                custom_name = (user_input.get(CONF_NAME) or "").strip()
+                title = custom_name or info.model or info.name or DEFAULT_NAME
+                return self.async_create_entry(
+                    title=title,
+                    data={
+                        CONF_HOST: self._discovered_host,
+                        CONF_USERNAME: user_input[CONF_USERNAME],
+                        CONF_PASSWORD: user_input[CONF_PASSWORD],
+                    },
+                )
+
+        if self._discovered_auth_required:
+            schema = vol.Schema(
+                {
+                    vol.Required(
+                        CONF_USERNAME,
+                        default=(user_input or {}).get(
+                            CONF_USERNAME, DEFAULT_USERNAME
+                        ),
+                    ): str,
+                    vol.Required(CONF_PASSWORD): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                    vol.Optional(
+                        CONF_NAME,
+                        default=(user_input or {}).get(CONF_NAME, ""),
+                    ): str,
+                }
+            )
+        else:
+            schema = vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_NAME,
+                        default=(user_input or {}).get(CONF_NAME, ""),
+                    ): str,
+                }
+            )
+
+        return self.async_show_form(
+            step_id="dhcp_confirm",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "name": display_name,
+                "host": self._discovered_ip,
+            },
+        )
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -227,8 +422,11 @@ class KostalPikoConfigFlow(ConfigFlow, domain=DOMAIN):
                 ):
                     return self.async_abort(reason="wrong_device")
 
-                for existing_entry in self._async_current_entries():
-                    if existing_entry.entry_id == reconfigure_entry.entry_id:
+                for existing_entry in self._async_current_entries(include_ignore=False):
+                    if (
+                        existing_entry.entry_id == reconfigure_entry.entry_id
+                        or getattr(existing_entry, "source", None) == SOURCE_IGNORE
+                    ):
                         continue
                     if (
                         existing_entry.unique_id == normalized_host

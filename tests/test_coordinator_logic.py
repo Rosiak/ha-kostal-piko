@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import unittest
+from zoneinfo import ZoneInfo
 
 from tests._loader import ensure_component_package
 
@@ -15,6 +16,7 @@ from custom_components.kostal_piko.const import (  # noqa: E402
     STATUS_OFF,
 )
 from custom_components.kostal_piko.logic import (  # noqa: E402
+    DailyPeakTracker,
     EnergySpikeGuard,
     select_scan_interval,
 )
@@ -491,3 +493,154 @@ class TestAdaptivePolling(unittest.TestCase):
         self.assertEqual(select_scan_interval(STATUS_IDLE, 30, 300, True), 30)
         self.assertEqual(select_scan_interval(STATUS_FEED_IN_MPP, 30, 300, True), 30)
         self.assertEqual(select_scan_interval(STATUS_OFF, 30, 300, False), 30)
+
+
+class TestDailyPeakTracker(unittest.TestCase):
+    """Verify DailyPeakTracker live updates, midnight reset, and restore seeding."""
+
+    def test_tracks_peak_preserves_first_timestamp_and_resets_at_midnight(
+        self,
+    ) -> None:
+        tz = timezone(timedelta(hours=1))
+        tracker = DailyPeakTracker()
+
+        t_night = datetime(2026, 12, 26, 2, 0, tzinfo=tz)
+        self.assertEqual(tracker.update(0, t_night), (0, None))
+        self.assertEqual(tracker.peak_date, date(2026, 12, 26))
+
+        t_morning = datetime(2026, 12, 26, 9, 15, tzinfo=tz)
+        self.assertEqual(tracker.update(1450, t_morning), (1450, t_morning))
+
+        # Higher reading updates peak and timestamp
+        t_noon = datetime(2026, 12, 26, 12, 10, tzinfo=tz)
+        self.assertEqual(tracker.update(3420, t_noon), (3420, t_noon))
+
+        # Equal or lower reading preserves earlier peak timestamp
+        t_plateau = datetime(2026, 12, 26, 12, 15, tzinfo=tz)
+        self.assertEqual(tracker.update(3420, t_plateau), (3420, t_noon))
+
+        t_afternoon = datetime(2026, 12, 26, 14, 30, tzinfo=tz)
+        self.assertEqual(tracker.update(1800, t_afternoon), (3420, t_noon))
+
+        # Midnight rollover resets peak power to 0 and peak time to None
+        t_next_day = datetime(2026, 12, 27, 0, 2, tzinfo=tz)
+        self.assertEqual(tracker.update(0, t_next_day), (0, None))
+        self.assertEqual(tracker.peak_date, date(2026, 12, 27))
+
+    def test_update_ignores_invalid_power_readings(self) -> None:
+        tz = timezone(timedelta(hours=1))
+        tracker = DailyPeakTracker()
+        t1 = datetime(2026, 12, 26, 10, 0, tzinfo=tz)
+
+        for bad in (None, -50, float("nan"), float("inf"), float("-inf"), True, 0.4):
+            with self.subTest(bad=bad):
+                self.assertEqual(tracker.update(bad, t1), (0, None))
+
+        t2 = datetime(2026, 12, 26, 11, 0, tzinfo=tz)
+        self.assertEqual(tracker.update(2100, t2), (2100, t2))
+
+        t3 = datetime(2026, 12, 26, 11, 5, tzinfo=tz)
+        for bad in (None, -100, float("nan"), float("inf"), False):
+            with self.subTest(after_peak_bad=bad):
+                self.assertEqual(tracker.update(bad, t3), (2100, t2))
+
+    def test_seed_same_day_prior_day_plateau_and_validation_rules(self) -> None:
+        tz = timezone(timedelta(hours=1))
+        day1 = date(2026, 12, 25)
+        day2 = date(2026, 12, 26)
+        t_11 = datetime(2026, 12, 26, 11, 0, tzinfo=tz)
+        t_12 = datetime(2026, 12, 26, 12, 0, tzinfo=tz)
+        t_14 = datetime(2026, 12, 26, 14, 0, tzinfo=tz)
+
+        # Prior-day or undated restores are rejected
+        tracker = DailyPeakTracker()
+        tracker.update(0, datetime(2026, 12, 26, 2, 0, tzinfo=tz))
+        self.assertFalse(
+            tracker.seed(
+                3800,
+                peak_date=day1,
+                peak_time=datetime(2026, 12, 25, 12, 0, tzinfo=tz),
+                today=day2,
+            )
+        )
+        self.assertFalse(
+            tracker.seed(3800, peak_date=None, peak_time=t_12, today=day2)
+        )
+        self.assertEqual((tracker.peak_power, tracker.peak_time), (0, None))
+
+        # Invalid power values rejected
+        for bad in (None, -10, float("nan"), float("inf"), True):
+            self.assertFalse(
+                tracker.seed(bad, peak_date=day2, peak_time=t_12, today=day2)
+            )
+
+        # Live reading lower than pre-restart peak gets replaced by restored peak + time
+        tracker.update(1800, t_14)
+        self.assertTrue(
+            tracker.seed(3400, peak_date=day2, peak_time=t_12, today=day2)
+        )
+        self.assertEqual((tracker.peak_power, tracker.peak_time), (3400, t_12))
+
+        # Equal peak with earlier timestamp adopts earlier timestamp; later ignored
+        self.assertTrue(
+            tracker.seed(3400, peak_date=day2, peak_time=t_11, today=day2)
+        )
+        self.assertEqual((tracker.peak_power, tracker.peak_time), (3400, t_11))
+        self.assertFalse(
+            tracker.seed(3400, peak_date=day2, peak_time=t_14, today=day2)
+        )
+        self.assertEqual((tracker.peak_power, tracker.peak_time), (3400, t_11))
+
+        # Lower restored peak must not overwrite higher live peak or its timestamp
+        self.assertFalse(
+            tracker.seed(2000, peak_date=day2, peak_time=t_12, today=day2)
+        )
+        self.assertEqual((tracker.peak_power, tracker.peak_time), (3400, t_11))
+
+        # Naive peak_time is dropped while valid same-day power is still accepted
+        naive_tracker = DailyPeakTracker()
+        self.assertTrue(
+            naive_tracker.seed(
+                2500,
+                peak_date=day2,
+                peak_time=datetime(2026, 12, 26, 12, 0),
+                today=day2,
+            )
+        )
+        self.assertEqual((naive_tracker.peak_power, naive_tracker.peak_time), (2500, None))
+
+        # Zero power on fresh tracker initializes day cleanly without overwriting positive
+        zero_tracker = DailyPeakTracker()
+        self.assertTrue(
+            zero_tracker.seed(0, peak_date=day2, peak_time=None, today=day2)
+        )
+        self.assertEqual((zero_tracker.peak_power, zero_tracker.peak_time), (0, None))
+        self.assertFalse(
+            tracker.seed(0, peak_date=day2, peak_time=None, today=day2)
+        )
+        self.assertEqual(tracker.peak_power, 3400)
+
+        # Clock-backward seed (today < tracker.peak_date) rejected
+        self.assertFalse(
+            tracker.seed(
+                5000,
+                peak_date=day1,
+                peak_time=datetime(2026, 12, 25, 12, 0, tzinfo=tz),
+                today=day1,
+            )
+        )
+        self.assertEqual((tracker.peak_power, tracker.peak_date), (3400, day2))
+
+        # PEP 495 DST fall-back: earlier UTC instant (fold=0) beats later instant (fold=1)
+        dst_tz = ZoneInfo("Europe/Copenhagen")
+        dst_day = date(2026, 10, 25)
+        t_dst_first = datetime(2026, 10, 25, 2, 30, fold=0, tzinfo=dst_tz)
+        t_dst_second = datetime(2026, 10, 25, 2, 30, fold=1, tzinfo=dst_tz)
+        dst_tracker = DailyPeakTracker()
+        dst_tracker.update(500, t_dst_second)
+        self.assertTrue(
+            dst_tracker.seed(
+                500, peak_date=dst_day, peak_time=t_dst_first, today=dst_day
+            )
+        )
+        self.assertEqual(dst_tracker.peak_time, t_dst_first)

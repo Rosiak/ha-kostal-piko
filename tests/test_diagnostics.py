@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import sys
 from types import SimpleNamespace
@@ -17,7 +17,10 @@ from tests._loader import (
 ensure_component_package()
 
 from custom_components.kostal_piko.const import STATUS_FEED_IN_MPP  # noqa: E402
-from custom_components.kostal_piko.logic import EnergySpikeGuard  # noqa: E402
+from custom_components.kostal_piko.logic import (  # noqa: E402
+    DailyPeakTracker,
+    EnergySpikeGuard,
+)
 from custom_components.kostal_piko.parser import PikoData, PikoDeviceInfo  # noqa: E402
 
 
@@ -68,6 +71,9 @@ class TestDiagnosticsRuntime(unittest.IsolatedAsyncioTestCase):
             last_valid_total_energy=42000.0,
             last_valid_daily_energy=7.16,
         )
+        peak_time = datetime(2026, 12, 26, 12, 15, tzinfo=timezone(timedelta(hours=1)))
+        peak_tracker = DailyPeakTracker()
+        peak_tracker.update(3420, peak_time)
         device_info = PikoDeviceInfo(
             serial_number="9050500000123",
             model="PIKO 5.5",
@@ -90,6 +96,7 @@ class TestDiagnosticsRuntime(unittest.IsolatedAsyncioTestCase):
                 "peer 192.168.1.50) reset"
             ),
             energy_guard=guard,
+            daily_peak_tracker=peak_tracker,
             poll_ba=False,
             data=_make_sample_piko_data(inverter_name="Namenlos Private (255)"),
         )
@@ -144,6 +151,8 @@ class TestDiagnosticsRuntime(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["device_info"]["model"], "PIKO 5.5")
         self.assertEqual(result["coordinator"]["update_interval_seconds"], 30.0)
         self.assertEqual(result["coordinator"]["consecutive_failures"], 2)
+        self.assertEqual(result["coordinator"]["daily_peak_power"], 3420)
+        self.assertEqual(result["coordinator"]["daily_peak_time"], peak_time.isoformat())
         self.assertEqual(result["data"]["current_power"], 2450)
         self.assertEqual(result["data"]["total_energy"], 42000.0)
 

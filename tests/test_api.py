@@ -79,6 +79,9 @@ class TestKostalPikoClient(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             normalize_host("http://[::1]:8080/index.fhtml"), "http://[::1]:8080"
         )
+        self.assertEqual(normalize_host("::1"), "http://[::1]")
+        self.assertEqual(normalize_host("2001:0db8::0001"), "http://[2001:db8::1]")
+        self.assertEqual(normalize_host("fe80::1%eth0"), "http://[fe80::1%25eth0]")
         for bad_host in (
             "   ",
             "ftp://192.168.1.50",

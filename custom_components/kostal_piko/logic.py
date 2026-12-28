@@ -3,10 +3,110 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 import math
 
 from .const import STATUS_OFF
+
+
+@dataclass(slots=True)
+class DailyPeakTracker:
+    """Track daily peak AC power (W) and the timestamp when it was first reached."""
+
+    peak_power: int | None = None
+    peak_time: datetime | None = None
+    peak_date: date | None = None
+
+    def update(
+        self, current_power: int | float | None, now: datetime
+    ) -> tuple[int | None, datetime | None]:
+        """Update daily peak from a live AC power reading and local timestamp."""
+        today = now.date()
+        if self.peak_date != today:
+            self.peak_date = today
+            self.peak_power = 0
+            self.peak_time = None
+
+        if (
+            current_power is not None
+            and not isinstance(current_power, bool)
+            and math.isfinite(current_power)
+            and current_power > 0
+        ):
+            power_w = int(round(current_power))
+            if power_w > 0 and (
+                self.peak_power is None or power_w > self.peak_power
+            ):
+                self.peak_power = power_w
+                self.peak_time = now
+
+        return self.peak_power, self.peak_time
+
+    def seed(
+        self,
+        power: int | float | None,
+        *,
+        peak_date: date | None,
+        peak_time: datetime | None,
+        today: date,
+    ) -> bool:
+        """Seed same-day daily peak from restored entity state; return True if updated."""
+        if peak_date is None or peak_date != today:
+            return False
+        if (
+            power is None
+            or isinstance(power, bool)
+            or not math.isfinite(power)
+            or power < 0
+        ):
+            return False
+
+        if self.peak_date is not None and today < self.peak_date:
+            return False
+
+        rolled_over = self.peak_date != today
+        if rolled_over:
+            self.peak_date = today
+            self.peak_power = 0
+            self.peak_time = None
+
+        valid_time: datetime | None = None
+        if (
+            peak_time is not None
+            and peak_time.tzinfo is not None
+            and peak_time.date() == today
+        ):
+            valid_time = peak_time
+
+        power_w = int(round(power))
+        if power_w == 0:
+            if self.peak_power is None:
+                self.peak_power = 0
+                self.peak_time = None
+                return True
+            return rolled_over
+
+        if self.peak_power is None or power_w > self.peak_power:
+            self.peak_power = power_w
+            self.peak_time = valid_time
+            return True
+
+        if (
+            power_w == self.peak_power
+            and valid_time is not None
+            and (
+                self.peak_time is None
+                or (
+                    self.peak_time.tzinfo is not None
+                    and valid_time.astimezone(UTC)
+                    < self.peak_time.astimezone(UTC)
+                )
+            )
+        ):
+            self.peak_time = valid_time
+            return True
+
+        return False
 
 
 @dataclass(slots=True)

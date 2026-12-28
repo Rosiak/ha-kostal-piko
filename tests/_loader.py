@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 import importlib
 import importlib.util
 from pathlib import Path
@@ -232,13 +232,26 @@ def _build_ha_stubs() -> dict[str, types.ModuleType]:
             self.config_entry = config_entry
             self.update_interval = update_interval
             self.data: T | None = None
+            self._listeners: dict[Any, tuple[Any, Any]] = {}
+
+        def async_add_listener(
+            self, update_callback: Any, context: Any = None
+        ) -> Any:
+            key = object()
+            self._listeners[key] = (update_callback, context)
+            return lambda: self._listeners.pop(key, None)
+
+        def async_update_listeners(self) -> None:
+            for update_callback, _ in list(self._listeners.values()):
+                update_callback()
 
     class CoordinatorEntity[T]:
         def __init__(self, coordinator: T) -> None:
             self.coordinator = coordinator
 
         async def async_added_to_hass(self) -> None:
-            return None
+            if hasattr(self.coordinator, "async_add_listener"):
+                self.coordinator.async_add_listener(self._handle_coordinator_update)
 
         def _handle_coordinator_update(self) -> None:
             return None
@@ -258,6 +271,7 @@ def _build_ha_stubs() -> dict[str, types.ModuleType]:
         ENUM = "enum"
         BATTERY = "battery"
         TEMPERATURE = "temperature"
+        TIMESTAMP = "timestamp"
 
     class SensorStateClass:
         MEASUREMENT = "measurement"
@@ -277,8 +291,14 @@ def _build_ha_stubs() -> dict[str, types.ModuleType]:
         native_unit_of_measurement: str | None
 
         def as_dict(self) -> dict[str, Any]:
+            native_value: Any = self.native_value
+            if isinstance(native_value, datetime):
+                native_value = {
+                    "__type": str(type(native_value)),
+                    "isoformat": native_value.isoformat(),
+                }
             return {
-                "native_value": self.native_value,
+                "native_value": native_value,
                 "native_unit_of_measurement": self.native_unit_of_measurement,
             }
 
@@ -289,6 +309,15 @@ def _build_ha_stubs() -> dict[str, types.ModuleType]:
                 native_unit = restored["native_unit_of_measurement"]
             except KeyError:
                 return None
+            if (
+                isinstance(native_value, dict)
+                and native_value.get("__type") == str(datetime)
+                and isinstance(native_value.get("isoformat"), str)
+            ):
+                try:
+                    native_value = datetime.fromisoformat(native_value["isoformat"])
+                except ValueError:
+                    return None
             return cls(native_value, native_unit)
 
     class SensorEntity:
@@ -311,7 +340,23 @@ def _build_ha_stubs() -> dict[str, types.ModuleType]:
 
     # homeassistant.util.dt
     dt_mod = _make_module("homeassistant.util.dt")
-    dt_mod.now = datetime.now
+
+    def _dt_now() -> datetime:
+        return datetime.now(UTC)
+
+    def _dt_as_local(value: datetime) -> datetime:
+        tz = dt_mod.now().tzinfo
+        return value.astimezone(tz) if tz is not None else value
+
+    def _dt_parse_datetime(dt_str: str) -> datetime | None:
+        try:
+            return datetime.fromisoformat(dt_str)
+        except (TypeError, ValueError):
+            return None
+
+    dt_mod.now = _dt_now
+    dt_mod.as_local = _dt_as_local
+    dt_mod.parse_datetime = _dt_parse_datetime
 
     # homeassistant.config_entries
     ce_mod = _make_module("homeassistant.config_entries")
@@ -327,6 +372,19 @@ def _build_ha_stubs() -> dict[str, types.ModuleType]:
         def __init_subclass__(cls, *, domain: str | None = None, **kwargs: Any) -> None:
             super().__init_subclass__(**kwargs)
             cls.domain = domain
+
+        async def async_set_unique_id(
+            self, unique_id: str | None = None, *, raise_on_progress: bool = True
+        ) -> Any:
+            self._unique_id = unique_id
+            return None
+
+        def _abort_if_unique_id_configured(
+            self,
+            updates: dict[str, Any] | None = None,
+            reload_on_update: bool = True,
+        ) -> None:
+            return None
 
         def async_abort(self, *, reason: str) -> dict[str, Any]:
             return {"type": "abort", "reason": reason}
@@ -373,6 +431,7 @@ def _build_ha_stubs() -> dict[str, types.ModuleType]:
     class OptionsFlowWithReload:
         pass
 
+    ce_mod.SOURCE_IGNORE = "ignore"
     ce_mod.ConfigEntry = ConfigEntry
     ce_mod.ConfigFlow = ConfigFlow
     ce_mod.ConfigFlowResult = dict[str, Any]
@@ -408,6 +467,18 @@ def _build_ha_stubs() -> dict[str, types.ModuleType]:
     sel_mod.TextSelector = _StubSelector
     sel_mod.TextSelectorConfig = _StubSelector
     sel_mod.TextSelectorType = TextSelectorType
+
+    # homeassistant.helpers.service_info.dhcp
+    _make_module("homeassistant.helpers.service_info", is_pkg=True)
+    dhcp_si_mod = _make_module("homeassistant.helpers.service_info.dhcp")
+
+    @dataclass
+    class DhcpServiceInfo:
+        ip: str
+        hostname: str
+        macaddress: str
+
+    dhcp_si_mod.DhcpServiceInfo = DhcpServiceInfo
 
     # voluptuous (if absent)
     if (

@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name} ({host})",
     "step": {
       "user": {
         "title": "Forbind til Kostal PIKO",
@@ -14,6 +15,20 @@
           "host": "Inverterens IP-adresse eller URL (fx 192.168.1.50 eller http://192.168.1.50)",
           "username": "Standard er normalt pvserver",
           "password": "Standard er normalt pvwr",
+          "name": "Lad feltet stå tomt for at bruge den registrerede invertermodel"
+        }
+      },
+      "dhcp_confirm": {
+        "title": "Kostal PIKO fundet",
+        "description": "Fandt {name} på {host}. Bekræft for at tilføje denne inverter til Home Assistant.",
+        "data": {
+          "username": "Brugernavn",
+          "password": "Adgangskode",
+          "name": "Enhedsnavn (valgfrit)"
+        },
+        "data_description": {
+          "username": "Brugernavn til webgrænsefladen (standard er normalt pvserver)",
+          "password": "Adgangskode til inverterens webgrænseflade",
           "name": "Lad feltet stå tomt for at bruge den registrerede invertermodel"
         }
       },
@@ -46,6 +61,7 @@
     },
     "abort": {
       "already_configured": "Denne Kostal PIKO-inverter er allerede konfigureret.",
+      "not_supported": "Denne enhed er ikke en understøttet klassisk Kostal PIKO-inverter.",
       "reauth_successful": "Ny godkendelse lykkedes.",
       "reconfigure_successful": "Genkonfiguration lykkedes.",
       "wrong_device": "Adressen tilhører en anden Kostal PIKO-inverter."
@@ -69,6 +85,8 @@
     "sensor": {
       "current_power": { "name": "AC-effekt" },
       "dc_power": { "name": "DC-effekt" },
+      "daily_peak_power": { "name": "Dagens spidseffekt" },
+      "daily_peak_time": { "name": "Tidspunkt for spidseffekt" },
       "daily_energy": { "name": "Dagsproduktion" },
       "total_energy": { "name": "Totalproduktion" },
       "efficiency": { "name": "Invertervirkningsgrad" },

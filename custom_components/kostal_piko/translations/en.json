@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name} ({host})",
     "step": {
       "user": {
         "title": "Connect to Kostal PIKO",
@@ -14,6 +15,20 @@
           "host": "IP address or URL of the inverter (e.g. 192.168.1.50 or http://192.168.1.50)",
           "username": "Default is usually pvserver",
           "password": "Default is usually pvwr",
+          "name": "Leave empty to use the detected inverter model"
+        }
+      },
+      "dhcp_confirm": {
+        "title": "Discovered Kostal PIKO",
+        "description": "Found {name} at {host}. Confirm to add this inverter to Home Assistant.",
+        "data": {
+          "username": "Username",
+          "password": "Password",
+          "name": "Device name (optional)"
+        },
+        "data_description": {
+          "username": "Web interface username (default is usually pvserver)",
+          "password": "Web interface password for this inverter",
           "name": "Leave empty to use the detected inverter model"
         }
       },
@@ -46,6 +61,7 @@
     },
     "abort": {
       "already_configured": "This Kostal PIKO inverter is already configured.",
+      "not_supported": "This device is not a supported classic Kostal PIKO inverter.",
       "reauth_successful": "Reauthentication was successful.",
       "reconfigure_successful": "Reconfiguration was successful.",
       "wrong_device": "The address belongs to a different Kostal PIKO inverter."
@@ -69,6 +85,8 @@
     "sensor": {
       "current_power": { "name": "AC power" },
       "dc_power": { "name": "DC power" },
+      "daily_peak_power": { "name": "Daily peak power" },
+      "daily_peak_time": { "name": "Daily peak time" },
       "daily_energy": { "name": "Daily energy" },
       "total_energy": { "name": "Total energy" },
       "efficiency": { "name": "Inverter efficiency" },

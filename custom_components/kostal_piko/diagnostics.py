@@ -199,6 +199,14 @@ async def async_get_config_entry_diagnostics(
         *_extract_host_values(entry.data.get(CONF_HOST)),
     ]
 
+    peak_tracker = getattr(coordinator, "daily_peak_tracker", None)
+    daily_peak_power = peak_tracker.peak_power if peak_tracker is not None else None
+    daily_peak_time = (
+        peak_tracker.peak_time.isoformat()
+        if peak_tracker is not None and peak_tracker.peak_time is not None
+        else None
+    )
+
     return {
         "entry": async_redact_data(
             {
@@ -221,6 +229,8 @@ async def async_get_config_entry_diagnostics(
             "last_error": _sanitize_error(coordinator.last_error, sensitive_values),
             "last_valid_total_energy": coordinator.energy_guard.last_valid_total_energy,
             "last_valid_daily_energy": coordinator.energy_guard.last_valid_daily_energy,
+            "daily_peak_power": daily_peak_power,
+            "daily_peak_time": daily_peak_time,
             "poll_ba": coordinator.poll_ba,
         },
         "data": (

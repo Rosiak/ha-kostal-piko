@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import logging
 from urllib.parse import urlsplit
 
@@ -56,7 +57,16 @@ def normalize_host(host: str) -> str:
             raise ValueError("Unsupported URL scheme")
         cleaned = f"{scheme}://{rest}"
     else:
-        cleaned = f"http://{cleaned}"
+        try:
+            ipv6_addr = ipaddress.IPv6Address(cleaned)
+        except ValueError:
+            cleaned = f"http://{cleaned}"
+        else:
+            if ipv6_addr.scope_id is not None:
+                base = ipaddress.IPv6Address(int(ipv6_addr))
+                cleaned = f"http://[{base.compressed}%25{ipv6_addr.scope_id}]"
+            else:
+                cleaned = f"http://[{ipv6_addr.compressed}]"
 
     try:
         parsed = urlsplit(cleaned)

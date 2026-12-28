@@ -1,0 +1,69 @@
+{
+  "entity": {
+    "sensor": {
+      "dc_power": {
+        "default": "mdi:solar-panel"
+      },
+      "daily_peak_power": {
+        "default": "mdi:chart-areaspline"
+      },
+      "daily_peak_time": {
+        "default": "mdi:clock-outline"
+      },
+      "efficiency": {
+        "default": "mdi:gauge"
+      },
+      "status": {
+        "default": "mdi:solar-power-variant",
+        "state": {
+          "off": "mdi:weather-night",
+          "idle": "mdi:power-sleep",
+          "starting": "mdi:solar-power-variant-outline",
+          "feed_in": "mdi:solar-power",
+          "feed_in_mpp": "mdi:white-balance-sunny",
+          "feed_in_regulated": "mdi:speedometer-medium",
+          "error": "mdi:alert-circle",
+          "unknown": "mdi:help-circle-outline"
+        }
+      },
+      "string1_power": {
+        "default": "mdi:solar-panel"
+      },
+      "string1_voltage": {
+        "default": "mdi:current-dc"
+      },
+      "string2_power": {
+        "default": "mdi:solar-panel"
+      },
+      "string2_voltage": {
+        "default": "mdi:current-dc"
+      },
+      "string3_power": {
+        "default": "mdi:solar-panel"
+      },
+      "string3_voltage": {
+        "default": "mdi:current-dc"
+      },
+      "solar_generator_power": {
+        "default": "mdi:solar-power"
+      },
+      "grid_power": {
+        "default": "mdi:transmission-tower"
+      },
+      "consumption_total": {
+        "default": "mdi:home-lightning-bolt"
+      },
+      "battery_cycles": {
+        "default": "mdi:battery-sync"
+      }
+    },
+    "binary_sensor": {
+      "producing": {
+        "default": "mdi:solar-power-variant-outline",
+        "state": {
+          "on": "mdi:solar-power"
+        }
+      }
+    }
+  }
+}
